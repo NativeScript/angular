@@ -1,6 +1,6 @@
 # NativeScript Router — design sketch
 
-Status: **sketch, nothing implemented.** Written against `@angular/router` 22.0.8 and `@nativescript/core` 9.
+Status: **design, with the headless core implemented** (`packages/angular/src/lib/router/core`, phase 1 of §13). Nothing is wired to a `Frame`, exported from the package, or run on a device yet. Written against `@angular/router` 22.0.8 and `@nativescript/core` 9.
 
 Provenance: the original design discussion (2026-08-17) is lost; only the prompts survived. Items marked **[decided]** come from those prompts or from the follow-up review of this document (2026-11-14). Everything else is a proposal and is open to change. API names are illustrative throughout. [§12](#12-decisions-and-open-points) lists the decisions taken and what is still open.
 
@@ -13,7 +13,7 @@ A first-class router for NativeScript that:
 - exposes the **upstream Angular Router API** (`Router`, `ActivatedRoute`, `Routes`, guards, resolvers, `routerLink`, events), so application code and third-party libraries written against `@angular/router` keep working; **[decided]**
 - models navigation the way native does it: **many independent stacks** (per window, per tab, per modal, per floating panel) instead of one linear browser history; **[decided]**
 - treats **named outlets as route-set definitions, not single instances** — a name selects which routes an outlet can render, and any number of live outlets may carry the same name; **[decided]**
-- is a **full new router with its own manager**, provided under the upstream tokens, structured so upstream code can be copied in mechanically and so APIs that make no sense on native can be declined explicitly. **[decided]**
+- is a **new router with its own manager**, built by re-providing the stock Angular router once per stack, so that no upstream code is copied and no Angular version has to be pinned. **[decided 2026-11-16, replacing the earlier plan to vendor upstream's pipeline]**
 
 Non-goals: browser/SSR support, sharing a history model with the web, keeping `NSLocationStrategy` internals alive.
 
@@ -37,7 +37,7 @@ The root cause is upstream's shape, not our glue. In 22.0.8:
 - History is linear by construction: `ɵrouterPageId`, `location.historyGo(delta)`, `navigationId` persisted into history state.
 - The parts we would need to swap (`StateManager`, `NavigationTransitions`, `ActivateRoutes`) and the parts we would want to reuse (`recognize`, `checkGuards`, `resolveData`, `createRouterState`, `RouterConfigLoader`) are **not exported**, publicly or as `ɵ`.
 
-So a location-strategy-level integration can never model more than one stack honestly, and a state-manager-level integration is not reachable through public imports and still leaves one pipeline and one outlet tree.
+So a location-strategy-level integration can never model more than one stack honestly, and a single state-manager-level integration still leaves one pipeline and one outlet tree. The way out (§9) is to stop sharing: one stock router per stack, each with its own pipeline, state and outlet tree, with the unexported classes recovered at runtime.
 
 ### Constraints native imposes **[decided]**
 
@@ -77,7 +77,7 @@ NavigationManager                          one per application
 - any child stacks hosted inside that page (tabs, split panes, nested frames);
 - navigation `state`/`info` and native options (transition, etc.).
 
-Retention is a property of the model, not a strategy: pushing never destroys the entry underneath, popping always destroys what was popped. `RouteReuseStrategy` stops being the mechanism that keeps pages alive (it is still honoured for plain `<router-outlet>`s inside a page).
+Retention is a property of the model: pushing never destroys the entry underneath, popping always destroys what was popped. Mechanically it still goes through the outlet and a `RouteReuseStrategy`, because activation is upstream's own code — but the strategy is the stack's, one per stack, and each entry owns what was detached from it. Applications no longer provide or configure it.
 
 **Presentation** — how a stack is attached to the world. Pluggable:
 
@@ -112,7 +112,7 @@ Presented stacks under a window form an **ordered list, not a strict LIFO**. Not
 
   Two instances of one route set are therefore two distinct outlets in the URL, and an unnamed stack is just its id. The id should be stable: fixed for the life of the stack and, ideally, derived from something reproducible (where the stack sits, what declared it) and not from a counter, so the same UI produces the same URL across runs. A key with no id, as existing code writes it (`feed:post/3`), keeps working and resolves by name (§5). The separator and the id scheme are still to be chosen (§12).
 - **Navigation.** A URL is parsed as a composite, compared with the current one, and each part that changed is dispatched to the stack that owns it, as one grouped navigation (§6).
-- **Events.** Every event of every stack is emitted, as it happens. Navigations on different stacks can overlap, so the events of two navigations may interleave; navigation ids are unique across the application, which is enough to pair a `NavigationStart` with its terminal event. Delivering one navigation at a time was considered and deferred (§12).
+- **Events.** Every event of every stack is emitted, as it happens. Navigations on different stacks can overlap, so the events of two navigations may interleave; navigation ids are unique and increasing within one stack only, because each stack's router counts its own; pairing a `NavigationStart` with its terminal event across stacks needs the stack as well as the id. Delivering one navigation at a time was considered and deferred (§12).
 
 NativeScript additions (through a `NativeScriptRouter` type, absent from the upstream type), most of them carried over from `RouterExtensions`; like `navigate`, they pick their stack through `relativeTo`:
 
@@ -172,7 +172,7 @@ If routers end up hierarchical (§4), an injected child router adds a fourth, im
 
 ### Stack boundaries are discovered **[decided]**
 
-A route becomes a page of a stack because a stack outlet renders it; the route config does not have to say so. A navigation request is *(target stack, URL tree relative to that stack)*. Recognition runs upstream's recognizer unchanged against the target's route set, and the recognized snapshot tree is **partitioned at stack-outlet boundaries**: the part down to the first stack outlet becomes the entry on the target stack; each subtree under a child stack outlet becomes a request for that child stack (applied immediately if the child exists, held as its initial URL if its outlet has not rendered yet). An optional declaration in the config may be added later, for restoring state without rendering.
+A route becomes a page of a stack because a stack outlet renders it; the route config does not have to say so. Today the boundary is inferred from the route tree, not yet reported by the outlet: the page is the first route with a component along the primary chain; a navigation whose page route (and the component-less routes above it) keeps the same config and parameters stays on the page, anything else is a new page. A navigation request is *(target stack, URL tree relative to that stack)*. Recognition is the stack's stock router working against the stack's route set. For child stacks (not built yet), the recognized tree has to be **partitioned at stack-outlet boundaries**: the part down to the first stack outlet becomes the entry on the target stack; each subtree under a child stack outlet becomes a request for that child stack (applied immediately if the child exists, held as its initial URL if its outlet has not rendered yet). An optional declaration in the config may be added later, for restoring state without rendering.
 
 ### Plain `<router-outlet>` inside a page **[decided]**
 
@@ -188,14 +188,14 @@ Because the expectations differ from a page, using `<router-outlet>` where a sta
 Per stack, with upstream's phases and upstream's events:
 
 ```
-request → recognize → guards → resolve → prepare → COMMIT → native operation → settled
-          └────────── vendored upstream functions ──────────┘
+request → recognize → guards → resolve → COMMIT → activation → native operation → settled
+          └──────────── the stack's stock Router ─────────────┘
 ```
 
 - **One queue per stack.** Navigations on different stacks never cancel each other. Within a stack, a new request supersedes one that has not committed (upstream semantics).
 - **Everything asynchronous is before commit.** Recognition, lazy loading, guards and resolvers all run while the native stack is untouched, so a pending navigation can be cancelled at any moment at no cost.
 - **A pending navigation is bound to the entry it started from.** If that stack's top entry changes before commit — the user went back, a newer navigation committed, the stack was closed — the pending navigation is cancelled instead of landing on a stack it was not meant for.
-- **Commit is the point of no return, and it is synchronous.** At commit the stack's history changes and exactly one native operation is enqueued: `push`, `pop(n)`, `replace`, or `reset` (`clearHistory`). Native operations for a stack run strictly in order, which removes the "quick navigation" races the legacy cache wipes exist for.
+- **Commit is the point of no return, and it is synchronous.** From the moment the router takes on the new state to `NavigationEnd` nothing asynchronous happens. If activation succeeds the stack's history changes and exactly one native operation is enqueued: `push`, `pop(n)`, `replace`, or `reset` (`clearHistory`). If it throws, the previous state and the previous page are put back. Native operations for a stack run strictly in order, which removes the "quick navigation" races the legacy cache wipes exist for.
 - `NavigationEnd` fires at commit, as upstream. A NativeScript-only *settled* signal resolves when the native transition has finished.
 - **Cross-stack requests are grouped**: recognize and run guards for every affected stack first, then commit all or none.
 
@@ -218,8 +218,9 @@ Upstream runs the same pipeline for every navigation, in either direction. Here 
 | `canDeactivate` | — | run; may be async; `false` prevents the forward navigation **[decided]** | depends on who removes it, §7.4 |
 
 - A forward navigation asks the `canDeactivate` guards of the entry it leaves, as on the web, even though that entry stays alive underneath. A dirty form can therefore still stop the user from navigating onwards.
+- Which guards and resolvers run on a forward navigation is decided by **upstream's own comparison** of the current and the target state, exactly as on the web: a route both share, with unchanged parameters, is neither asked nor resolved again, even though the new page gets route instances of its own.
 - **Presenting is not a navigation of the presenter.** **[decided]** A presented modal is a new router with its own stack. The entry it is presented from is not being left: its `canDeactivate` is not asked and the presenting stack emits no navigation events. The new stack's first entry goes through the pipeline as that stack's own navigation.
-- **Returning to an entry runs nothing.** The entry is already activated and alive; there is nothing to match, check or resolve. If the world changed while it was covered (the user signed out), the application reacts when that happens, by resetting the affected stacks, not when the user later goes back.
+- **Returning to a page runs nothing.** The entry is already activated and alive; there is nothing to match, check or resolve. (Undoing a step that stayed on the page is different: it is an ordinary navigation, as on the web, so its guards and resolvers run and it can be refused.) If the world changed while it was covered (the user signed out), the application reacts when that happens, by resetting the affected stacks, not when the user later goes back.
 
 ### 7.2 Rejections **[decided]**
 
@@ -272,25 +273,36 @@ The dialog services stop calling `_beginModalNavigation`/`_closeModalNavigation`
 
 ## 9. Reusing upstream
 
-Decision so far: **vendor, don't wrap.** **[decided 2026-08-17, under review — see "Alternative under review" below]**
+Decision: **re-provide, don't copy.** **[decided 2026-11-16]** Each stack runs a stock `Router` in a child environment injector of its own. Nothing from `@angular/router` is vendored, so there is nothing to keep in sync and no Angular version to pin.
 
-- A sync script copies the needed files from `angular/angular` `packages/router/src` at the tag matching our Angular peer version into `packages/angular/src/lib/router/upstream/`, and rewrites imports. Nothing in that directory is edited by hand.
-- **Vendored as-is** (pure logic, not exported upstream): `recognize` and redirects, `getAllRouteGuards`/`checkGuards`, `resolveData`, `createRouterState`, `RouterConfigLoader`, `RoutedComponentInputBinder`, internal events, small helpers.
-- **Written by us** (the parts tied to linear history or to the single outlet tree): the `Router` shim, the per-stack transition pipeline, state ownership, activation, stack outlets, `routerLink` handling, the composite URL tree/serializer, the `Location` shim.
-- **Imported from `@angular/router`, never copied**: every type application code can see or `instanceof`-check — `Router` (as DI token), `ActivatedRoute`, `ActivatedRouteSnapshot`, `RouterState`, `UrlTree`, `UrlSegmentGroup`, `UrlSerializer`, the event classes, `RedirectCommand`, `ROUTES`, `ROUTER_CONFIGURATION`. The import rewrite enforces this. A second copy of `ActivatedRoute` would silently break `inject(ActivatedRoute)` in every library.
-- **Provided under upstream tokens**: `Router`, `ActivatedRoute`, `UrlSerializer`, `Location`/`LocationStrategy` (shim), `ChildrenOutletContexts` (per entry), `TitleStrategy`. Bootstrap-level providers override upstream's root-provided defaults. **[decided]**
-- **API conformance is a compile-time check**: our shim must satisfy the public shape of upstream `Router`. When upstream adds a member the build fails, forcing an explicit choice: implement it, or throw a clear "not supported on NativeScript" error.
+### How it works (implemented in `router/core`)
 
-### How the vendoring works (implemented)
+- **One injector per stack**, providing its own `Router`, `NavigationTransitions`, state manager, `RouterConfigLoader`, `ChildrenOutletContexts`, `Location`/`LocationStrategy`, `RouteReuseStrategy` and `ROUTES`. Stacks therefore navigate independently and each has its own route set and its own outlet tree.
+- **Forward navigations are stock.** Recognition, redirects, lazy loading, guards, resolvers, titles, events, cancellation and activation are all upstream's pipeline, unmodified. New upstream features arrive without work on our side.
+- **The stack hooks the commit.** A subclass of the stock state manager tells the stack when the router has taken on a navigation's state; the stack turns it into a new entry, a replaced entry, a reset, or a step on the current page, and finishes it at `NavigationEnd`.
+- **Returning to an entry never uses the pipeline** (it would re-run the entry's guards and resolvers, asynchronously). The stack destroys what the removed entry showed, re-attaches what was detached from the entry underneath, points the router's state back at it and emits `NavigationStart`/`NavigationEnd` itself. `canDeactivate` for this path is a small runner of our own, written against public API.
+- **A page navigation builds a tree that shares nothing with the current one**; a navigation that stays on the page reuses routes as on the web. This is what lets an entry be restored by simply pointing at its saved state.
+- **A stack's `Router` is a real `Router`**: a subclass of upstream's, so API conformance is not something to check. What applications inject at the root (the aggregate of §4) and the provider that wires it are not written yet.
 
-`npm run router:sync-upstream -- --source <path-to-angular-checkout>` regenerates `router/upstream/` from the tag matching the installed `@angular/router`; the file list is `tools/router/upstream-manifest.json`, and `router/upstream/UPSTREAM.md` records what was taken. Findings that shape the rest of the work:
+### What we take from upstream that it does not export
 
-- **Per-symbol substitution, by name and kind.** A declaration is replaced by the package's export only when the name matches *and* both are the same kind (value or type-only). Name alone is not enough: `utils/preactivation.ts` has internal classes `CanActivate`/`CanDeactivate` that are unrelated to the public guard interfaces of the same names. The script fails if a new collision of the same kind ever appears.
-- **Generated files carry `// @ts-nocheck`.** The published typings strip `@internal` members, and the vendored code uses them: 66 type errors without the directive, all of them missing internal members or internal constructor signatures on `Route`, `ActivatedRoute`, `ActivatedRouteSnapshot`, `RouterState` and `RouterStateSnapshot`. Explicit types on exports still reach our own code.
-- **This couples us to the exact Angular version.** The vendored logic reads and writes internal fields of classes that come from whatever `@angular/router` the application installs. Those fields can change in any release, so the supported Angular range has to be pinned to what was vendored (and checked at startup), until upstream offers ask 2 in §10.
-- **`RouteTitleKey` is a known break.** It is an unexported `Symbol`, so the vendored copy is a different symbol from the one the package's `snapshot.title`, `ActivatedRoute.title` and `TitleStrategy` read. Titles resolved by the vendored resolver are invisible to them. Needs either an upstream export or a declared override in the sync script that recovers the package's symbol.
-- **Second instances of unexported services.** The vendored `RouterConfigLoader` is a different instance from the one the package's `RouterPreloader` injects; they share results only through the `_loaded*` fields on the route objects.
-- **Not vendored yet:** `RoutedComponentInputBinder` lives in `directives/router_outlet.ts` next to `RouterOutlet`; it needs a declaration-level extraction mode in the script.
+All of it lives in `router/core/internals.ts`, is read at runtime from the router the application's root injector resolves, and is verified by shape with an error that names the Angular version. A router is never constructed just to be inspected: doing so re-binds the navigation services of a router already in use at that level.
+
+| Internal | Used for |
+| --- | --- |
+| `router.navigationTransitions`, `router.stateManager` and their classes; the config loader class | re-providing them per stack |
+| state manager: `commitTransition`, `handleRouterEvent`; fields `routerState`, `currentUrlTree`, `rawUrlTree` | hooking the commit; restoring an entry's state |
+| `navigationTransitions.navigationId` | ids for the navigations the stack performs itself |
+| the object handed to `RouteReuseStrategy.store` (`componentRef`, `route`, `contexts`) | re-attaching a detached page |
+| `ActivatedRouteSnapshot._environmentInjector` | the injector `canDeactivate` guards run in (falls back to the stack's) |
+
+This is the trade for not vendoring: the coupling is to upstream's *behaviour* (these members and the order the pipeline calls them in), it is small, and it fails loudly and early instead of at sync time.
+
+### What this costs compared with owning the pipeline
+
+- Keeping a covered page alive goes through the outlet's `detach`/`attach`, as in legacy, though each entry owns what was detached from it and nothing is keyed by URL.
+- The root `ActivatedRoute` is a different object for every page. Code that injected `ActivatedRoute` at the root and expects it to follow navigations needs a stable stand-in (open, §12).
+- Guard and resolver selection on forward navigations is upstream's, not the "everything runs for a new entry" rule first sketched in §7.1.
 
 ### Packaging **[decided]**
 
@@ -300,47 +312,33 @@ The new router takes over `packages/angular/src/lib/router`; the dead experiment
 
 | Upstream | On NativeScript |
 | --- | --- |
-| `navigate`, `navigateByUrl`, `createUrlTree`, `parseUrl`, `serializeUrl`, `isActive` | supported; the stack is picked through `relativeTo`, URLs are composite |
-| guards, resolvers, `RedirectCommand` | supported through vendored code, with the semantics of §7 |
-| lazy loading, `withComponentInputBinding`, `withRouterConfig`, `withNavigationErrorHandler`, `withPreloading` | supported through vendored code |
+| `navigate`, `navigateByUrl`, `createUrlTree`, `parseUrl`, `serializeUrl`, `isActive` | stock; the stack is picked through `relativeTo`, URLs are composite |
+| guards, resolvers, `RedirectCommand`, lazy loading, titles | stock on forward navigations; §7 for going back |
+| `withComponentInputBinding`, `withRouterConfig`, `withNavigationErrorHandler`, `withPreloading` | stock; to be verified per stack when the providers are written |
 | `routerLink`, `routerLinkActive` | supported directly; `nsRouterLink` kept as an alias carrying the native options |
 | `<router-outlet>` | supported as an in-place outlet inside a page, with a development-mode warning (§5) |
-| `extras.replaceUrl` | replace the top entry |
+| `extras.replaceUrl` | replace the top entry, or the current step when the navigation stays on the page |
 | `extras.skipLocationChange` | the destination is shown but **not kept in history** **[decided]**: it is marked transient, and the next forward navigation from it drops it from the stack, so going back from there lands on the step before it. Going back from the transient step itself behaves normally |
 | `extras.state`, `extras.info` | stored on the entry |
 | `extras.browserUrl` | accepted, ignored |
-| `Location` | shim: `back()` → active stack, `path()` → composite URL; no `popstate` |
-| `RouteReuseStrategy` | honoured for in-place outlets only |
-| `TitleStrategy` | default implementation may set the page's action bar title |
-| `canceledNavigationResolution`, `urlUpdateStrategy` | accepted, ignored |
+| `Location` | per stack: `path()` is the stack's URL, nothing is written; no `popstate` |
+| `RouteReuseStrategy` | owned by the stack; an application-provided strategy is not consulted |
+| `TitleStrategy` | stock; a NativeScript default may set the page's action bar title |
+| `onSameUrlNavigation: 'reload'` | runs the navigation again on the page that is shown; it does not push a page or add a back step |
+| `canceledNavigationResolution`, `urlUpdateStrategy` | accepted, without effect |
 | `withViewTransitions`, `withInMemoryScrolling`, `withHashLocation`, `withExperimentalPlatformNavigation` | rejected with a development-mode error |
 
-### Alternative under review: re-provide the stock router per stack
+### Abandoned: vendoring upstream's pipeline
 
-One stock upstream `Router` per stack, each in a child environment injector with its own `NavigationTransitions`, `StateManager` and `ChildrenOutletContexts`. No vendored code, so nothing ties us to an exact Angular version. A throwaway test on 22.0.8 (2026-11-16) established:
-
-- **The internal tokens can be recovered at runtime**, without deep imports: `router.navigationTransitions.constructor`, `router.stateManager.constructor` and its prototype (`StateManager`); the public experimental `withExperimentalPlatformNavigation()` feature also carries the `StateManager` token in its providers.
-- **Two such routers navigate concurrently** without cancelling each other, each with its own route set.
-- **A subclass of the recovered state manager** can hook the commit (`commitTransition`) and neutralise the browser-history calls (`setBrowserUrl`, `restoreHistory`).
-- **Route titles work**, because nothing is duplicated.
-- **Returning to a route through the stock pipeline re-runs its guards and resolvers.** So going back cannot be a stock navigation: the stack has to restore the saved state of the entry underneath by itself, outside the pipeline, to keep §7.
-
-What it costs compared with the vendored pipeline:
-
-- coupling moves from source to behaviour: two private field names on `Router`, the method names of the state manager, and the order in which the stock pipeline calls them. A startup check can verify the recovered shape and fail with a clear message;
-- activation is upstream's `ActivateRoutes`, so keeping a covered page alive goes through the outlet and `RouteReuseStrategy` again (owned per entry this time), as in legacy;
-- forward navigations follow upstream's diff exactly: guards and resolvers of a route shared with the entry underneath are not re-run, and `shouldReuseRoute` has to return `false` for each entry to get its own `ActivatedRoute` instances;
-- `canDeactivate` for back and for native removals needs a small runner of our own, written against public API.
-
-What it keeps from `router/core` as built: the stack and entry model, the presenter contract and operation queue, native removals, `back()` and the gesture-start check. What it replaces: the entry-creation pipeline, the vendored directory and the sync script.
+The first implementation (commit `e9769b4`) copied the unexported recognizer, guard and resolver code with a sync script and ran its own pipeline. It worked, but the copied code reads and writes internal members that the published typings strip (66 type errors without `@ts-nocheck`), which tied it to the exact Angular version it was copied from, and an unexported `Symbol` (`RouteTitleKey`) made resolved titles invisible to the package's own classes. Dropped in favour of the above.
 
 ## 10. Asks for upstream Angular
 
-None of these block the design; each one shrinks the vendored surface.
+None of these block the design; each one removes a runtime recovery from `internals.ts`.
 
-1. `ɵ`-export the pure pipeline pieces: `recognize`, `getAllRouteGuards`, `checkGuards`, `resolveData`, `createRouterState`, `createEmptyState`, `RouterConfigLoader`, `RoutedComponentInputBinder`/`INPUT_BINDER`, and the `RouteTitleKey` symbol.
-2. A supported way to construct `ActivatedRoute`, `ActivatedRouteSnapshot` and `RouterState` from outside the package (their constructors are internal).
-3. `ɵ`-export `StateManager` and `NavigationTransitions`, which would reopen the alternative in §9.
+1. `ɵ`-export `StateManager`, `HistoryStateManager`, `NavigationTransitions` and `RouterConfigLoader`, or a `ɵ` provider list that creates a self-contained router in a child injector (today's `ɵROUTER_PROVIDERS` leaves the first three in root).
+2. A supported way to restore a router to a previously committed state without running a navigation.
+3. Type and export the shape passed to `RouteReuseStrategy.store`.
 4. Decouple `RouterLink` from `LocationStrategy.prepareExternalUrl` for non-anchor hosts.
 
 ## 11. Needs from `@nativescript/core` (to verify)
@@ -369,18 +367,20 @@ None of these block the design; each one shrinks the vendored surface.
 | 11 | `canDeactivate` on forward | Runs and can prevent the forward navigation. Presenting a modal is a new router, not a navigation of the presenter: no `canDeactivate`, no events there (§7.1) |
 | 12 | Rejected first entry with no destination | Navigation error, stack left empty; guards are expected to redirect or navigate (§7.2) |
 | 13 | Composite URL syntax | Serialized like named outlets; outlet key is the stack's name (if any) plus a unique, stable id (§4) |
+| 14 | Reusing upstream (2026-11-16) | Re-provide a stock router per stack; recover the unexported classes at runtime, with a note; no vendored code and no pinned Angular version (§9) |
 
 ### Still open
 
 - **Stack ids in the URL.** The separator between name and id, and what the id is derived from so that it is stable. Also where presented stacks and additional windows hang in the tree: as root-level outlets (as in the §4 example) or under the entry that presented them.
 - **Event sequencing (deferred).** Events are emitted as they happen, so two overlapping navigations interleave. If listeners that assume a single navigation in flight turn out to break, the fallback is to deliver one navigation at a time, ordered by navigation start, at the cost of holding fast navigations back behind slow ones.
-- **Hierarchical routers.** Whether `inject(Router)` inside a page is a child router that forwards to the root or the root itself. No semantic difference; decide during implementation.
+- **Root `ActivatedRoute`.** Every page has its own root route, so an `ActivatedRoute` injected at the application root does not follow navigations. Needs a stable stand-in, or a documented alternative.
+- **Navigation ids across stacks.** Unique per stack only; decide whether events should carry their stack.
 - **Route-set syntax.** The provider feature, the `present()` option and any custom routes syntax in §5 are placeholders.
 - **Experimental provider.** Its name, and the criteria for taking over `provideNativeScriptRouter`.
 
 ## 13. Suggested phasing
 
-1. **Headless core.** Sync script and vendored upstream; stack/entry model and pipeline with a fake presenter; unit tests in Jest, no device. *In progress:* the sync script, `router/core` (manager, single stack, entry creation, back, native removals, the §7 guard rules) and its Jest suite exist. Still missing from this phase: entry teardown (destroying an entry's injector and outlets when it leaves the stack), in-place steps, the guard context injectable, child stacks and partitioning, the `Router` shim and its providers.
+1. **Headless core.** A stock router per stack with the stack/entry model, the commit hook, going back and native removals outside the pipeline, steps that stay on the page, teardown, and the §7 guard rules, tested in Jest against a fake presenter and a fake outlet, no device. *In progress:* `router/core` and its suite exist. Still missing from this phase: the guard context injectable, child stacks and partitioning, the aggregate `Router` with composite URL, and the experimental provider.
 2. **Single window parity.** Stack outlet on `Frame`, forward and back navigation, `clearHistory`/`replaceUrl`, existing demo-app router specs passing, behind the experimental provider.
 3. **Modals as stacks.** Dialog services on the presenter contract; `navigationDepth` family removed.
 4. **Guards on native back.** Core hooks from §11, policy from §7.4, guard context injectable.

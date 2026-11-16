@@ -1,94 +1,93 @@
-import { isDevMode } from '@angular/core';
+import { Location, LocationStrategy } from '@angular/common';
+import { createEnvironmentInjector, EnvironmentInjector, isDevMode } from '@angular/core';
 import {
+  ActivatedRoute,
   ActivatedRouteSnapshot,
-  BaseRouteReuseStrategy,
   ChildrenOutletContexts,
+  destroyDetachedRouteHandle,
+  DetachedRouteHandle,
   Event,
   GuardResult,
-  GuardsCheckEnd,
-  GuardsCheckStart,
   NavigationCancel,
   NavigationCancellationCode,
   NavigationEnd,
   NavigationError,
-  NavigationSkipped,
-  NavigationSkippedCode,
   NavigationStart,
-  ResolveEnd,
-  ResolveStart,
-  RouterStateSnapshot,
+  RedirectCommand,
+  Router,
+  RouteReuseStrategy,
+  ROUTES,
   RoutesRecognized,
   UrlTree,
 } from '@angular/router';
-import { firstValueFrom, lastValueFrom, Observable, of, Subject } from 'rxjs';
-import { createRouterState } from '../upstream/create_router_state';
+import { firstValueFrom, Observable } from 'rxjs';
 import {
-  isNavigationCancelingError,
-  isRedirectingNavigationCancelingError,
-  redirectingNavigationError,
-} from '../upstream/navigation_canceling_error';
-import type { NavigationTransition } from '../upstream/navigation_transition';
-import { ActivateRoutes } from '../upstream/operators/activate_routes';
-import { checkGuards } from '../upstream/operators/check_guards';
-import { resolveData } from '../upstream/operators/resolve_data';
-import { recognize } from '../upstream/recognize';
-import { createEmptyState, createEmptyStateSnapshot } from '../upstream/router_state';
-import { takeUntilAbort } from '../upstream/utils/abort_signal_to_observable';
-import { Checks, getAllRouteGuards } from '../upstream/utils/preactivation';
+  CommittedNavigation,
+  nextNavigationId,
+  readDetachedSubtree,
+  recoverRouterInternals,
+  stateManagerOf,
+  StockStateManager,
+} from './internals';
+import { collectDeactivationChecks, runDeactivationChecks, samePage } from './leaving';
 import type { NavigationManager, StackOptions } from './manager';
-import { NativeOperation, StackEntry, StackNavigationExtras } from './model';
+import { EntryStep, NativeOperation, StackEntry, StackNavigationExtras } from './model';
+import { createStackStateManager, StackLocationStrategy, StackReuseStrategy, StackRouter } from './stack-router';
 
-/**
- * Entries are always built against an empty previous state, so nothing is ever reused or
- * re-attached: each entry gets `ActivatedRoute` instances of its own.
- */
-class EntryCreationStrategy extends BaseRouteReuseStrategy {}
+/** A navigation whose state the router has taken on, between the commit and the end of activation. */
+type Commit =
+  | { readonly kind: 'step'; readonly step: EntryStep; readonly origin: StackEntry }
+  | {
+      readonly kind: 'push' | 'replace' | 'reset';
+      readonly step: EntryStep;
+      readonly origin: StackEntry | undefined;
+      readonly entry: StackEntry;
+    };
 
-class PendingNavigation {
-  readonly abort = new AbortController();
-  /**
-   * Rejects when the navigation is cancelled. Every wait of the pipeline is raced against it, so a
-   * guard, resolver or lazy load that never finishes cannot keep a cancelled navigation's caller waiting.
-   */
-  readonly cancelled: Promise<never>;
-  done = false;
+/** A router-initiated removal of the top entry that is waiting for its `canDeactivate` guards. */
+class Leaving {
+  cancelled = false;
+  readonly settled: Promise<null>;
+  private settle!: (value: null) => void;
 
-  constructor(
-    readonly id: number,
-    readonly url: string,
-    /** The top entry when the navigation started. The navigation is only valid on top of it. */
-    readonly origin: StackEntry | undefined,
-  ) {
-    this.cancelled = new Promise<never>((_, reject) => {
-      this.abort.signal.addEventListener('abort', () => reject(new Error('Navigation cancelled')), { once: true });
-    });
-    // A cancellation that arrives while nothing is waiting must not surface as an unhandled rejection.
-    this.cancelled.catch(() => undefined);
+  constructor() {
+    this.settled = new Promise<null>((resolve) => (this.settle = resolve));
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    this.settle(null);
   }
 }
 
 /**
- * One linear history.
+ * One linear history, driven by a stock `Router` of its own.
  *
- * Everything asynchronous (recognition, guards, resolvers, lazy loading) happens before a
- * navigation commits, while the native side is untouched. A commit is synchronous: it changes
- * `entries` and queues exactly one {@link NativeOperation}. Changes that start on the native side
- * are reported through {@link nativeRemoved} and applied synchronously, so `entries` and the native
- * stack agree again as soon as either side has been processed.
+ * Forward navigations run through the stock pipeline. Returning to an entry never does: the
+ * pipeline would run the guards and resolvers of the entry again and could only do so
+ * asynchronously, while a native back has already happened. The stack restores the router to the
+ * state the entry was left in and re-attaches what the stock activation code detached.
  */
 export class NavigationStack {
   readonly name: string | null;
+  readonly injector: EnvironmentInjector;
+  readonly router: StackRouter;
 
+  private readonly contexts: ChildrenOutletContexts;
+  private readonly stateManager: StockStateManager;
   private readonly history: StackEntry[] = [];
-  private readonly eventsSubject = new Subject<Event>();
-  /** Events of this stack only. */
-  readonly events: Observable<Event> = this.eventsSubject.asObservable();
 
-  private readonly creationStrategy = new EntryCreationStrategy();
-  private pending: PendingNavigation | null = null;
+  /** Whether the stock navigation in flight stays on the page of the top entry. */
+  private inPlace = false;
+  private commit: Commit | null = null;
+  /** Id of the stock navigation that undoes the last in-place step of the top entry. */
+  private undoingStep: number | null = null;
+  private undoRequested = false;
+  private leaving: Leaving | null = null;
+  private lastCancel: NavigationCancel | null = null;
   private operations: Promise<void> = Promise.resolve();
-  /** Entry whose `canDeactivate` guards have synchronously agreed to a native pop. */
-  private clearedForNativePop: StackEntry | null = null;
+  /** Entry whose `canDeactivate` guards have been asked about a native pop that is starting. */
+  private askedAboutNativePop: StackEntry | null = null;
   private disposed = false;
 
   constructor(
@@ -97,6 +96,39 @@ export class NavigationStack {
     private readonly options: StackOptions,
   ) {
     this.name = options.name ?? null;
+    const internals = recoverRouterInternals(manager.injector);
+    this.injector = createEnvironmentInjector(
+      [
+        { provide: LocationStrategy, useFactory: () => new StackLocationStrategy(() => this.url) },
+        Location,
+        internals.RouterConfigLoader,
+        internals.NavigationTransitions,
+        {
+          provide: internals.StateManager,
+          useFactory: () =>
+            createStackStateManager(internals, {
+              committed: (navigation) => this.onCommitted(navigation),
+              event: (event) => this.onRouterEvent(event),
+            }),
+        },
+        ChildrenOutletContexts,
+        {
+          provide: RouteReuseStrategy,
+          useValue: new StackReuseStrategy({
+            staysOnPage: () => this.inPlace,
+            keepsOrigin: () => this.commit?.kind === 'push',
+            storeDetached: (snapshot, handle) => this.storeDetached(snapshot, handle),
+          }),
+        },
+        { provide: ROUTES, multi: true, useValue: options.routes },
+        { provide: Router, useClass: StackRouter },
+      ],
+      manager.injector,
+      `NavigationStack ${id}`,
+    );
+    this.router = this.injector.get(Router) as StackRouter;
+    this.contexts = this.injector.get(ChildrenOutletContexts);
+    this.stateManager = stateManagerOf(this.router);
   }
 
   get entries(): readonly StackEntry[] {
@@ -107,14 +139,18 @@ export class NavigationStack {
     return this.history[this.history.length - 1];
   }
 
-  /** Serialized URL of the top entry, or an empty string while the stack is empty. */
   get url(): string {
-    const top = this.top;
-    return top ? this.manager.urlSerializer.serialize(top.url) : '';
+    return this.router ? this.router.url : '';
+  }
+
+  /** Every navigation event of this stack, whether the stock pipeline or the stack produced it. */
+  get events(): Observable<Event> {
+    return this.router.events;
   }
 
   canGoBack(): boolean {
-    return this.history.length > 1;
+    const top = this.top;
+    return this.history.length > 1 || (!!top && top.steps.length > 1);
   }
 
   /** Resolves once every native operation queued so far has been performed. */
@@ -122,50 +158,54 @@ export class NavigationStack {
     return this.operations;
   }
 
-  navigateByUrl(url: string | UrlTree, extras: StackNavigationExtras = {}): Promise<boolean> {
+  async navigateByUrl(url: string | UrlTree, extras: StackNavigationExtras = {}): Promise<boolean> {
     if (this.disposed) {
-      return Promise.resolve(false);
+      return false;
     }
-    const { urlSerializer, options } = this.manager;
-    const tree = typeof url === 'string' ? urlSerializer.parse(url) : url;
-    const serialized = urlSerializer.serialize(tree);
-
-    this.supersedePending();
-
-    const onSameUrlNavigation = extras.onSameUrlNavigation ?? options.onSameUrlNavigation ?? 'ignore';
-    if (this.top && onSameUrlNavigation !== 'reload' && serialized === this.url) {
-      this.emit(
-        new NavigationSkipped(
-          this.manager.nextNavigationId(),
-          serialized,
-          'Navigation to the URL the stack already shows was ignored.',
-          NavigationSkippedCode.IgnoredSameUrlNavigation,
-        ),
+    this.lastCancel = null;
+    const done = await this.router.navigateByUrl(url, extras);
+    const rejection = this.rejection();
+    if (
+      !done &&
+      this.options.required &&
+      this.history.length === 0 &&
+      rejection?.code === NavigationCancellationCode.GuardRejected &&
+      !this.router.currentNavigation()
+    ) {
+      const error = new Error(
+        `NativeScript router: the first navigation of a stack that cannot be empty ('${rejection.url}') was rejected by a guard without a redirect.`,
       );
-      return Promise.resolve(false);
+      this.router.emitStackEvent(new NavigationError(rejection.id, rejection.url, error));
+      throw error;
     }
-
-    const navigation = this.begin(serialized);
-    this.emit(new NavigationStart(navigation.id, serialized, 'imperative', null));
-    return this.createEntry(navigation, tree, extras).catch((error) => this.settleFailure(navigation, error, extras));
+    return done;
   }
 
   /**
-   * Removes the top entry on the router's initiative. `canDeactivate` guards run first and may be
-   * asynchronous; nothing runs for the entry that is returned to.
+   * Undoes one step on the router's initiative. A step that stayed on the current page is undone
+   * as an ordinary navigation, as on the web. Leaving the page asks its `canDeactivate` guards,
+   * which may be asynchronous, and runs nothing for the entry that is returned to.
    */
   back(): Promise<boolean> {
+    if (this.disposed) {
+      return Promise.resolve(false);
+    }
+    const top = this.top;
+    if (top && top.steps.length > 1) {
+      this.undoRequested = true;
+      const undone = this.router.navigateByUrl(top.steps[top.steps.length - 2].url);
+      this.undoRequested = false;
+      return undone;
+    }
+    return this.backToPreviousPage();
+  }
+
+  /** Removes the top entry together with every step it has taken. */
+  backToPreviousPage(): Promise<boolean> {
     if (this.disposed || this.history.length < 2) {
       return Promise.resolve(false);
     }
-    this.supersedePending();
-
-    const removed = this.history[this.history.length - 1];
-    const destination = this.history[this.history.length - 2];
-    const url = this.manager.urlSerializer.serialize(destination.url);
-    const navigation = this.begin(url);
-    this.emit(new NavigationStart(navigation.id, url, 'popstate', { navigationId: destination.navigationId }));
-    return this.removeTop(navigation, removed, destination).catch((error) => this.settleFailure(navigation, error, {}));
+    return this.leaveTop();
   }
 
   /**
@@ -176,25 +216,24 @@ export class NavigationStack {
    * navigation has either finished or been abandoned.
    */
   canNativePop(): boolean {
-    this.clearedForNativePop = null;
+    this.askedAboutNativePop = null;
     if (this.history.length < 2) {
       return true;
     }
     const removed = this.history[this.history.length - 1];
     const destination = this.history[this.history.length - 2];
-    const guards = this.deactivationChecks(removed, destination.snapshot);
-    if (guards.canDeactivateChecks.length === 0) {
-      this.clearedForNativePop = removed;
+    this.askedAboutNativePop = removed;
+    const checks = collectDeactivationChecks(removed.snapshot, destination.snapshot, this.contexts);
+    if (checks.length === 0) {
       return true;
     }
 
     let answered = false;
     let result: GuardResult = true;
-    of(this.transition(destination.snapshot, removed.snapshot, guards))
-      .pipe(checkGuards())
-      .subscribe((t) => {
+    runDeactivationChecks(checks, removed.snapshot, destination.snapshot, this.injector)
+      .subscribe((value) => {
         answered = true;
-        result = t.guardsResult ?? true;
+        result = value;
       })
       .unsubscribe();
 
@@ -204,374 +243,315 @@ export class NavigationStack {
           `NativeScript router: a canDeactivate guard of '${this.url}' did not answer synchronously. A native back navigation cannot wait for it, so the guard is ignored.`,
         );
       }
-      this.clearedForNativePop = removed;
       return true;
     }
     if (result === true) {
-      this.clearedForNativePop = removed;
       return true;
     }
+    this.askedAboutNativePop = null;
     if (result !== false) {
-      const redirect = redirectingNavigationError(this.manager.urlSerializer, result);
-      // Nobody holds this promise; a failure is already reported as a NavigationError event.
-      this.navigateByUrl(redirect.url, redirect.navigationBehaviorOptions).catch(() => undefined);
+      this.redirect(result).catch(() => undefined);
     }
     return false;
   }
 
   /**
-   * Reports that the native side has already removed `removed`. This cannot be refused: the entries
-   * are dropped, no guard or resolver runs, and a navigation that was pending on top of a removed
-   * entry is cancelled.
+   * Reports that the native side has already removed `removed`. This cannot be refused: the
+   * entries are dropped synchronously, no guard or resolver runs, and a navigation that was in
+   * flight is aborted because the entry it started from is no longer on top.
    */
   nativeRemoved(removed: readonly StackEntry[]): void {
     const gone = new Set(removed);
-    const remaining = this.history.filter((entry) => !gone.has(entry));
-    if (remaining.length === this.history.length) {
+    const dropped = this.history.filter((entry) => gone.has(entry)).reverse();
+    if (dropped.length === 0) {
       return;
     }
-    const dropped = this.history.filter((entry) => gone.has(entry)).reverse();
-    const destination = remaining[remaining.length - 1];
-    const cleared = this.clearedForNativePop;
-    this.clearedForNativePop = null;
+    const destination = this.history.filter((entry) => !gone.has(entry)).pop();
+    const asked = this.askedAboutNativePop;
+    this.askedAboutNativePop = null;
 
     if (isDevMode() && destination) {
       for (const entry of dropped) {
-        if (entry !== cleared && this.deactivationChecks(entry, destination.snapshot).canDeactivateChecks.length > 0) {
+        const guarded = collectDeactivationChecks(entry.snapshot, destination.snapshot, this.contexts).length > 0;
+        if (guarded && entry !== asked) {
           console.warn(
-            `NativeScript router: '${this.manager.urlSerializer.serialize(entry.url)}' was removed by a native navigation that could not be refused. Its canDeactivate guards were not consulted.`,
+            `NativeScript router: '${this.router.serializeUrl(entry.url)}' was removed by a native navigation that could not be refused. Its canDeactivate guards were not consulted.`,
           );
         }
       }
     }
 
-    if (this.pending && this.pending.origin !== destination) {
-      this.cancel(
-        this.pending,
-        NavigationCancellationCode.SupersededByNewNavigation,
-        'The stack changed before the navigation could commit.',
-      );
-    }
-
-    this.history.length = 0;
-    this.history.push(...remaining);
-
+    this.interrupt();
+    this.restore(dropped, destination);
     if (destination) {
-      const id = this.manager.nextNavigationId();
-      const url = this.manager.urlSerializer.serialize(destination.url);
-      this.emit(new NavigationStart(id, url, 'popstate', { navigationId: destination.navigationId }));
-      this.emit(new NavigationEnd(id, url, url));
+      this.announceReturn(nextNavigationId(this.router), destination);
     }
+  }
+
+  /** The last cancellation the stock pipeline reported since the navigation in flight was requested. */
+  private rejection(): NavigationCancel | null {
+    return this.lastCancel;
   }
 
   /** @internal */
   dispose(): void {
+    if (this.disposed) {
+      return;
+    }
     this.disposed = true;
-    this.supersedePending();
-    this.eventsSubject.complete();
+    this.interrupt();
+    const top = this.top;
+    if (top) {
+      for (const route of top.state.root.children) {
+        this.deactivate(route, this.contexts);
+      }
+    }
+    for (const entry of this.history) {
+      this.destroyDetached(entry);
+    }
+    this.history.length = 0;
+    this.injector.destroy();
   }
 
-  private async createEntry(
-    navigation: PendingNavigation,
-    url: UrlTree,
-    extras: StackNavigationExtras,
-  ): Promise<boolean> {
-    const { injector, configLoader, urlSerializer, options } = this.manager;
-    const origin = navigation.origin;
-    const paramsInheritanceStrategy = options.paramsInheritanceStrategy ?? 'emptyOnly';
-
-    const recognized = await Promise.race([
-      recognize(
-        injector,
-        configLoader,
-        null,
-        this.options.routes,
-        url,
-        urlSerializer,
-        paramsInheritanceStrategy,
-        navigation.abort.signal,
-      ),
-      navigation.cancelled,
-    ]);
-    if (navigation.done) {
-      return false;
+  private onRouterEvent(event: unknown): void {
+    if (event instanceof NavigationStart) {
+      this.leaving?.cancel();
+      this.inPlace = false;
+      this.undoingStep = this.undoRequested ? event.id : null;
+    } else if (event instanceof RoutesRecognized) {
+      const top = this.top;
+      const extras: StackNavigationExtras | undefined = this.router.currentNavigation()?.extras;
+      this.inPlace = !!top && !extras?.clearHistory && samePage(event.state, top.snapshot);
+    } else if (event instanceof NavigationEnd) {
+      this.finish();
+    } else if (event instanceof NavigationError) {
+      this.undoCommit();
+    } else if (event instanceof NavigationCancel) {
+      this.lastCancel = event;
+      this.undoCommit();
     }
-    const target = recognized.state;
-    const urlAfterRedirects = urlSerializer.serialize(recognized.tree);
-    this.emit(new RoutesRecognized(navigation.id, navigation.url, urlAfterRedirects, target));
+  }
 
-    const kind: 'push' | 'replace' | 'reset' = !origin
+  private onCommitted(navigation: CommittedNavigation): void {
+    const origin = this.top;
+    const extras: StackNavigationExtras = navigation.extras;
+    const step: EntryStep = {
+      navigationId: navigation.id,
+      url: this.stateManager.currentUrlTree,
+      rawUrl: this.stateManager.rawUrlTree,
+      state: this.stateManager.routerState,
+      extras,
+      transient: !!extras.skipLocationChange,
+    };
+    if (this.inPlace && origin) {
+      this.commit = { kind: 'step', step, origin };
+      return;
+    }
+    const kind = !origin
       ? 'push'
       : extras.clearHistory
         ? 'reset'
         : extras.replaceUrl || origin.transient
           ? 'replace'
           : 'push';
-    const removed = kind === 'reset' ? [...this.history].reverse() : kind === 'replace' && origin ? [origin] : [];
-    const left = removed.length > 0 ? removed : origin ? [origin] : [];
-
-    this.emit(new GuardsCheckStart(navigation.id, navigation.url, urlAfterRedirects, target));
-    let allowed = true;
-    for (const entry of left) {
-      allowed = this.allows(
-        await this.runGuards(navigation, target, entry.snapshot, this.deactivationChecks(entry, target)),
-      );
-      if (navigation.done) {
-        return false;
-      }
-      if (!allowed) {
-        break;
-      }
-    }
-    const activation = this.activationChecks(target);
-    if (allowed) {
-      allowed = this.allows(
-        await this.runGuards(
-          navigation,
-          target,
-          origin?.snapshot ?? createEmptyStateSnapshot(null, injector),
-          activation,
-        ),
-      );
-      if (navigation.done) {
-        return false;
-      }
-    }
-    this.emit(new GuardsCheckEnd(navigation.id, navigation.url, urlAfterRedirects, target, allowed));
-    if (!allowed) {
-      return this.reject(navigation);
-    }
-
-    this.emit(new ResolveStart(navigation.id, navigation.url, urlAfterRedirects, target));
-    const resolved = await lastValueFrom(
-      of(this.transition(target, target, activation)).pipe(
-        resolveData(paramsInheritanceStrategy),
-        takeUntilAbort(navigation.abort.signal),
-      ),
-      { defaultValue: null },
-    );
-    if (navigation.done) {
-      return false;
-    }
-    if (!resolved) {
-      this.cancel(
-        navigation,
-        NavigationCancellationCode.NoDataFromResolver,
-        `At least one route resolver didn't emit any value.`,
-      );
-      return false;
-    }
-    this.emit(new ResolveEnd(navigation.id, navigation.url, urlAfterRedirects, target));
-
-    await Promise.race([Promise.all(this.loadComponents(target.root)), navigation.cancelled]);
-    if (navigation.done) {
-      return false;
-    }
-
-    this.commit(navigation, recognized.tree, target, extras, kind, removed);
-    this.emit(new NavigationEnd(navigation.id, navigation.url, urlAfterRedirects));
-    return true;
+    this.commit = { kind, step, origin, entry: new StackEntry(this.manager.nextEntryId(), step) };
   }
 
-  private async removeTop(
-    navigation: PendingNavigation,
-    removed: StackEntry,
-    destination: StackEntry,
-  ): Promise<boolean> {
-    const guards = this.deactivationChecks(removed, destination.snapshot);
-    if (guards.canDeactivateChecks.length > 0) {
-      this.emit(new GuardsCheckStart(navigation.id, navigation.url, navigation.url, destination.snapshot));
-      const allowed = this.allows(await this.runGuards(navigation, destination.snapshot, removed.snapshot, guards));
-      if (navigation.done) {
-        return false;
-      }
-      this.emit(new GuardsCheckEnd(navigation.id, navigation.url, navigation.url, destination.snapshot, allowed));
-      if (!allowed) {
-        return this.reject(navigation);
-      }
-    }
-
-    this.finish(navigation);
-    this.history.pop();
-    this.enqueue({ kind: 'pop', removed: [removed], to: destination });
-    this.emit(new NavigationEnd(navigation.id, navigation.url, navigation.url));
-    return true;
-  }
-
-  private commit(
-    navigation: PendingNavigation,
-    url: UrlTree,
-    target: RouterStateSnapshot,
-    extras: StackNavigationExtras,
-    kind: 'push' | 'replace' | 'reset',
-    removed: readonly StackEntry[],
-  ): void {
-    const { injector } = this.manager;
-    const empty = createEmptyState(null, injector);
-    const { state } = createRouterState(this.creationStrategy, target, empty);
-    const entry: StackEntry = {
-      id: this.manager.nextEntryId(),
-      navigationId: navigation.id,
-      url,
-      snapshot: target,
-      state,
-      contexts: new ChildrenOutletContexts(injector),
-      extras,
-      transient: !!extras.skipLocationChange,
-    };
-
-    this.finish(navigation);
-    this.history.length -= removed.length;
-    this.history.push(entry);
-    new ActivateRoutes(this.creationStrategy, state, empty, (event) => this.emit(event), false).activate(
-      entry.contexts,
-    );
-    this.enqueue(kind === 'push' ? { kind, entry } : { kind, entry, removed });
-  }
-
-  private loadComponents(route: ActivatedRouteSnapshot): Promise<void>[] {
-    const loaders: Promise<void>[] = [];
-    const config = route.routeConfig as
-      | (ActivatedRouteSnapshot['routeConfig'] & { _loadedComponent?: ActivatedRouteSnapshot['component'] })
-      | null;
-    if (config?._loadedComponent) {
-      route.component = config._loadedComponent;
-    } else if (config?.loadComponent) {
-      const routeInjector = (route as unknown as { _environmentInjector: NavigationManager['injector'] })
-        ._environmentInjector;
-      loaders.push(
-        this.manager.configLoader.loadComponent(routeInjector, config).then((component) => {
-          route.component = component;
-        }),
-      );
-    }
-    for (const child of route.children) {
-      loaders.push(...this.loadComponents(child));
-    }
-    return loaders;
-  }
-
-  /**
-   * `canDeactivate` checks for leaving or removing `entry` when `next` ends up on top. Upstream's
-   * diff decides which routes count as left, so a route that `next` shares with the entry is not
-   * asked, exactly as on the web.
-   *
-   * Upstream lists every deactivated route; only the ones that declare a guard are kept, so an
-   * empty list means nobody has to be asked.
-   */
-  private deactivationChecks(entry: StackEntry, next: RouterStateSnapshot): Checks {
-    const canDeactivateChecks = getAllRouteGuards(next, entry.snapshot, entry.contexts).canDeactivateChecks.filter(
-      (check) => !!check.route.routeConfig?.canDeactivate?.length,
-    );
-    return { canDeactivateChecks, canActivateChecks: [] };
-  }
-
-  /**
-   * Checks for a new entry. Diffing against an empty state makes every route of the entry count as
-   * newly activated, so guards and resolvers run even when the entry underneath shows the same route.
-   */
-  private activationChecks(target: RouterStateSnapshot): Checks {
-    const { injector } = this.manager;
-    const empty = createEmptyStateSnapshot(null, injector);
-    return {
-      canDeactivateChecks: [],
-      canActivateChecks: getAllRouteGuards(target, empty, new ChildrenOutletContexts(injector)).canActivateChecks,
-    };
-  }
-
-  private async runGuards(
-    navigation: PendingNavigation,
-    target: RouterStateSnapshot,
-    current: RouterStateSnapshot,
-    guards: Checks,
-  ): Promise<GuardResult> {
-    const checked = await firstValueFrom(
-      of(this.transition(target, current, guards)).pipe(
-        checkGuards((event) => this.emit(event)),
-        takeUntilAbort(navigation.abort.signal),
-      ),
-    );
-    return checked.guardsResult ?? true;
-  }
-
-  /** Throws the redirect when a guard answered with one, so it is handled like a redirecting resolver. */
-  private allows(result: GuardResult): boolean {
-    if (typeof result === 'boolean') {
-      return result;
-    }
-    throw redirectingNavigationError(this.manager.urlSerializer, result);
-  }
-
-  private reject(navigation: PendingNavigation): boolean {
-    if (this.options.required && this.history.length === 0) {
-      throw new Error(
-        `NativeScript router: the first navigation of a stack that cannot be empty ('${navigation.url}') was rejected by a guard without a redirect.`,
-      );
-    }
-    this.cancel(navigation, NavigationCancellationCode.GuardRejected, '');
-    return false;
-  }
-
-  private settleFailure(
-    navigation: PendingNavigation,
-    error: unknown,
-    extras: StackNavigationExtras,
-  ): Promise<boolean> {
-    if (navigation.done) {
-      return Promise.resolve(false);
-    }
-    if (isRedirectingNavigationCancelingError(error)) {
-      this.cancel(navigation, NavigationCancellationCode.Redirect, error.message);
-      return this.navigateByUrl(error.url, {
-        info: extras.info,
-        skipLocationChange: extras.skipLocationChange,
-        replaceUrl: extras.replaceUrl,
-        clearHistory: extras.clearHistory,
-        ...error.navigationBehaviorOptions,
-      });
-    }
-    if (isNavigationCancelingError(error)) {
-      this.cancel(navigation, error.cancellationCode, error.message);
-      return Promise.resolve(false);
-    }
-    this.finish(navigation);
-    this.emit(new NavigationError(navigation.id, navigation.url, error));
-    return Promise.reject(error);
-  }
-
-  private transition(target: RouterStateSnapshot, current: RouterStateSnapshot, guards: Checks): NavigationTransition {
-    return { targetSnapshot: target, currentSnapshot: current, guards, guardsResult: null } as NavigationTransition;
-  }
-
-  private begin(url: string): PendingNavigation {
-    const navigation = new PendingNavigation(this.manager.nextNavigationId(), url, this.top);
-    this.pending = navigation;
-    return navigation;
-  }
-
-  private supersedePending(): void {
-    if (this.pending) {
-      this.cancel(
-        this.pending,
-        NavigationCancellationCode.SupersededByNewNavigation,
-        `Navigation ID ${this.pending.id} was superseded by a newer navigation.`,
-      );
-    }
-  }
-
-  private cancel(navigation: PendingNavigation, code: NavigationCancellationCode, reason: string): void {
-    if (navigation.done) {
+  /** Activation succeeded: the committed navigation becomes history and, for a page, a native operation. */
+  private finish(): void {
+    const commit = this.commit;
+    this.commit = null;
+    if (!commit) {
       return;
     }
-    this.finish(navigation);
-    navigation.abort.abort();
-    this.emit(new NavigationCancel(navigation.id, navigation.url, reason, code));
+    if (commit.kind === 'step') {
+      const steps = commit.origin.steps;
+      if (this.undoingStep === commit.step.navigationId) {
+        steps.pop();
+        steps[steps.length - 1] = commit.step;
+      } else if (
+        commit.step.extras.replaceUrl ||
+        commit.origin.transient ||
+        // A reload is not a step of its own: undoing it would navigate to the URL already shown.
+        this.router.serializeUrl(commit.step.url) === this.router.serializeUrl(commit.origin.url)
+      ) {
+        steps[steps.length - 1] = commit.step;
+      } else {
+        steps.push(commit.step);
+      }
+      return;
+    }
+
+    const entry = commit.entry;
+    if (commit.kind === 'push') {
+      this.history.push(entry);
+      this.enqueue({ kind: 'push', entry });
+      return;
+    }
+    const removed = commit.kind === 'reset' ? [...this.history].reverse() : this.history.slice(-1);
+    for (const gone of removed) {
+      this.destroyDetached(gone);
+    }
+    this.history.length -= removed.length;
+    this.history.push(entry);
+    this.enqueue({ kind: commit.kind, entry, removed });
   }
 
-  private finish(navigation: PendingNavigation): void {
-    navigation.done = true;
-    if (this.pending === navigation) {
-      this.pending = null;
+  /**
+   * Activation failed after the router had taken on the new state. The stock state manager has
+   * already gone back to the previous state; what it detached from the origin has to come back too.
+   */
+  private undoCommit(): void {
+    const commit = this.commit;
+    this.commit = null;
+    if (commit && commit.kind !== 'step' && commit.origin) {
+      this.reattach(commit.origin);
+    }
+  }
+
+  private storeDetached(snapshot: ActivatedRouteSnapshot, handle: DetachedRouteHandle): void {
+    this.commit?.origin?.detached.push({ snapshot, handle });
+  }
+
+  private async leaveTop(): Promise<boolean> {
+    this.interrupt();
+    const removed = this.history[this.history.length - 1];
+    const destination = this.history[this.history.length - 2];
+    const leaving = (this.leaving = new Leaving());
+    const id = nextNavigationId(this.router);
+    const url = this.router.serializeUrl(destination.url);
+    this.router.emitStackEvent(
+      new NavigationStart(id, url, 'popstate', { navigationId: destination.current.navigationId }),
+    );
+
+    const checks = collectDeactivationChecks(removed.snapshot, destination.snapshot, this.contexts);
+    let result: GuardResult = true;
+    if (checks.length > 0) {
+      const answer = await Promise.race([
+        firstValueFrom(runDeactivationChecks(checks, removed.snapshot, destination.snapshot, this.injector)),
+        leaving.settled,
+      ]);
+      if (this.leaving === leaving) {
+        this.leaving = null;
+      }
+      if (answer === null || leaving.cancelled) {
+        this.router.emitStackEvent(
+          new NavigationCancel(
+            id,
+            url,
+            'The stack changed before the navigation could commit.',
+            NavigationCancellationCode.SupersededByNewNavigation,
+          ),
+        );
+        return false;
+      }
+      result = answer;
+    } else {
+      this.leaving = null;
+    }
+
+    if (result !== true) {
+      const code = result === false ? NavigationCancellationCode.GuardRejected : NavigationCancellationCode.Redirect;
+      this.router.emitStackEvent(new NavigationCancel(id, url, '', code));
+      return result === false ? false : this.redirect(result);
+    }
+
+    this.restore([removed], destination);
+    this.enqueue({ kind: 'pop', removed: [removed], to: destination });
+    this.router.emitStackEvent(new NavigationEnd(id, url, url));
+    return true;
+  }
+
+  private redirect(target: UrlTree | RedirectCommand): Promise<boolean> {
+    return target instanceof RedirectCommand
+      ? this.navigateByUrl(target.redirectTo, target.navigationBehaviorOptions)
+      : this.navigateByUrl(target);
+  }
+
+  private announceReturn(id: number, destination: StackEntry): void {
+    const url = this.router.serializeUrl(destination.url);
+    this.router.emitStackEvent(
+      new NavigationStart(id, url, 'popstate', { navigationId: destination.current.navigationId }),
+    );
+    this.router.emitStackEvent(new NavigationEnd(id, url, url));
+  }
+
+  /** Stops whatever is waiting to change the stack: a stock navigation in flight, or a pending removal. */
+  private interrupt(): void {
+    this.leaving?.cancel();
+    this.leaving = null;
+    this.router.currentNavigation()?.abort();
+  }
+
+  /**
+   * Makes `destination` the top entry again without navigating: destroys what `removed` (top first)
+   * was showing, re-attaches what was detached from `destination`, and points the router's state back at it.
+   */
+  private restore(removed: readonly StackEntry[], destination: StackEntry | undefined): void {
+    const [live, ...covered] = removed;
+    if (live === this.top) {
+      for (const route of live.state.root.children) {
+        this.deactivate(route, this.contexts);
+      }
+    } else {
+      this.destroyDetached(live);
+    }
+    for (const entry of covered) {
+      this.destroyDetached(entry);
+    }
+    const gone = new Set(removed);
+    const remaining = this.history.filter((entry) => !gone.has(entry));
+    this.history.length = 0;
+    this.history.push(...remaining);
+
+    if (destination) {
+      this.reattach(destination);
+      this.stateManager.routerState = destination.state;
+      this.stateManager.currentUrlTree = destination.url;
+      this.stateManager.rawUrlTree = destination.current.rawUrl;
+    }
+  }
+
+  /** Mirrors what the stock activation code does for a route that is neither reused nor detached. */
+  private deactivate(route: ActivatedRoute, parent: ChildrenOutletContexts): void {
+    const context = parent.getContext(route.outlet);
+    const below = context && route.component ? context.children : parent;
+    for (const child of route.children) {
+      this.deactivate(child, below);
+    }
+    if (context) {
+      if (context.outlet) {
+        context.outlet.deactivate();
+        context.children.onOutletDeactivated();
+      }
+      context.attachRef = null;
+      context.route = null;
+    }
+  }
+
+  /** Mirrors what the stock activation code does when a reuse strategy hands a stored subtree back. */
+  private reattach(entry: StackEntry): void {
+    for (const { snapshot, handle } of entry.detached.splice(0)) {
+      const subtree = readDetachedSubtree(handle);
+      let parent = this.contexts;
+      for (const ancestor of snapshot.pathFromRoot.slice(0, -1)) {
+        if (ancestor.component) {
+          parent = parent.getOrCreateContext(ancestor.outlet).children;
+        }
+      }
+      const context = parent.getOrCreateContext(snapshot.outlet);
+      context.children.onOutletReAttached(subtree.contexts);
+      context.attachRef = subtree.componentRef;
+      context.route = subtree.route.value;
+      if (context.outlet && subtree.componentRef) {
+        context.outlet.attach(subtree.componentRef, subtree.route.value);
+      }
+    }
+  }
+
+  private destroyDetached(entry: StackEntry): void {
+    for (const { handle } of entry.detached.splice(0)) {
+      destroyDetachedRouteHandle(handle);
     }
   }
 
@@ -582,10 +562,5 @@ export class NavigationStack {
       .catch((error) => {
         console.error(`NativeScript router: presenting a '${operation.kind}' on stack '${this.id}' failed.`, error);
       });
-  }
-
-  private emit(event: Event): void {
-    this.eventsSubject.next(event);
-    this.manager.emit(event);
   }
 }

@@ -1,5 +1,6 @@
 import type {
-  ChildrenOutletContexts,
+  ActivatedRouteSnapshot,
+  DetachedRouteHandle,
   NavigationBehaviorOptions,
   RouterState,
   RouterStateSnapshot,
@@ -11,22 +12,64 @@ export interface StackNavigationExtras extends NavigationBehaviorOptions {
   clearHistory?: boolean;
 }
 
-/** One page of a stack. It owns its router state, so entries never share `ActivatedRoute` instances. */
-export interface StackEntry {
-  readonly id: number;
-  /** Navigation that created the entry; reported as `restoredState` when the entry is returned to. */
+/** One router state an entry has shown. An entry gains a step for each navigation that stays on its page. */
+export interface EntryStep {
   readonly navigationId: number;
   readonly url: UrlTree;
-  readonly snapshot: RouterStateSnapshot;
+  readonly rawUrl: UrlTree;
   readonly state: RouterState;
-  readonly contexts: ChildrenOutletContexts;
   readonly extras: StackNavigationExtras;
-  /** Shown but not kept: the next forward navigation removes it from the stack. */
+  /** Shown but not kept: the next forward navigation replaces it. */
   readonly transient: boolean;
 }
 
+/** A subtree the stock activation code detached when the entry was covered by another page. */
+export interface DetachedRoute {
+  readonly snapshot: ActivatedRouteSnapshot;
+  readonly handle: DetachedRouteHandle;
+}
+
 /**
- * The single native change a committed navigation asks for. `removed` lists entries top first.
+ * One page of a stack. Page entries never share `ActivatedRoute` instances with each other, so an
+ * entry that is covered keeps showing its own state until it is returned to.
+ */
+export class StackEntry {
+  /** @internal */
+  readonly steps: EntryStep[];
+  /** @internal */
+  readonly detached: DetachedRoute[] = [];
+
+  constructor(
+    readonly id: number,
+    first: EntryStep,
+  ) {
+    this.steps = [first];
+  }
+
+  get current(): EntryStep {
+    return this.steps[this.steps.length - 1];
+  }
+
+  get url(): UrlTree {
+    return this.current.url;
+  }
+
+  get state(): RouterState {
+    return this.current.state;
+  }
+
+  get snapshot(): RouterStateSnapshot {
+    return this.current.state.snapshot;
+  }
+
+  get transient(): boolean {
+    return this.current.transient;
+  }
+}
+
+/**
+ * The single native change a committed page navigation asks for. `removed` lists entries top first.
+ * Navigations that stay on the current page produce no operation.
  */
 export type NativeOperation =
   | { readonly kind: 'push'; readonly entry: StackEntry }
