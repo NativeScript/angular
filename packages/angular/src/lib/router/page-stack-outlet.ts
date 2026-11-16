@@ -8,6 +8,8 @@ import {
   HostAttributeToken,
   inject,
   Injector,
+  Input,
+  isDevMode,
   NgZone,
   OnDestroy,
   OnInit,
@@ -15,7 +17,7 @@ import {
   Type,
   ViewContainerRef,
 } from '@angular/core';
-import { ActivatedRoute, ChildrenOutletContexts, Data, PRIMARY_OUTLET, Router } from '@angular/router';
+import { ActivatedRoute, ChildrenOutletContexts, Data, PRIMARY_OUTLET, Router, Routes } from '@angular/router';
 import {
   AndroidActivityBackPressedEventData,
   Application,
@@ -23,22 +25,35 @@ import {
   isAndroid,
   NavigationEntry,
   Page,
+  View,
 } from '@nativescript/core';
 import { DetachedLoader } from '../cdk/detached-loader';
 import { PageService } from '../cdk/frame-page/page.service';
 import { isKnownView, registerElement } from '../element-registry';
-// Imported before the registration below so that legacy's own `registerElement` has already run.
-import { DestructibleInjector, PageRoute } from '../legacy/router/page-router-outlet';
+import { FrameService } from '../legacy/frame.service';
+import { NSLocationStrategy } from '../legacy/router/ns-location-strategy';
 import type { NavigationOptions } from '../legacy/router/ns-location-utils';
+// Imported before the registration below so that legacy's own `registerElement` has already run.
+import { DestructibleInjector, PageRoute, type PageRouterOutlet } from '../legacy/router/page-router-outlet';
+import { INPUT_BINDER } from '../legacy/router/router-component-input-binder';
+import { RouterExtensions } from '../legacy/router/router-extensions';
 import { PAGE_FACTORY, PageFactory } from '../tokens';
 import { ViewUtil } from '../view-util';
 import { NavigationManager } from './core/manager';
 import { NativeOperation, StackEntry, StackOutletHost } from './core/model';
 import { NavigationStack } from './core/stack';
+import { StackRouterExtensions } from './router-extensions';
 
 if (!isKnownView('page-router-outlet')) {
   registerElement('page-router-outlet', () => Frame);
 }
+
+/**
+ * How long a frame that is on screen may take to finish one transition before the outlet stops
+ * waiting for it. Stock transitions take about 350 ms and custom ones rarely more than a second or
+ * two; past this, the transition is not coming and waiting longer only stalls the stack.
+ */
+export const TRANSITION_TIMEOUT_MS = 10000;
 
 /** A page created for one entry of the stack, and what it takes to tear it down. */
 interface PageRecord {
@@ -55,10 +70,13 @@ interface PageRecord {
 }
 
 /**
- * The outlet of the application's root stack, shown in a NativeScript `Frame`: every entry of the
- * stack is a `Page` of the frame, created when the entry is and kept alive while it is covered.
+ * Shows one navigation stack in a NativeScript `Frame`: every entry of the stack is a `Page` of the
+ * frame, created when the entry is and kept alive while it is covered.
  *
- * Only the root outlet is supported: no named outlets, no outlets inside a page.
+ * The outlet shows the application's root stack when it is not inside a page of another stack, the
+ * root stack has no outlet yet, and it has neither `[routes]` nor a `name`. Any other outlet creates a
+ * stack of its own (a modal, a tab, a nested frame) from `[routes]` or from the route set registered
+ * under its `name`, navigates it to `initialUrl`, and destroys it when the outlet is destroyed.
  *
  * @experimental
  */
@@ -68,6 +86,11 @@ interface PageRecord {
   standalone: true,
 })
 export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
+  /** The routes of this outlet's own stack. */
+  @Input() routes: Routes | undefined;
+  /** Where this outlet's own stack starts. Not used when the outlet shows the root stack. */
+  @Input() initialUrl = '';
+
   // eslint-disable-next-line @angular-eslint/no-output-rename
   @Output('activate') activateEvents = new EventEmitter<unknown>();
   // eslint-disable-next-line @angular-eslint/no-output-rename
@@ -75,18 +98,27 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   attachEvents = new EventEmitter<unknown>();
   detachEvents = new EventEmitter<unknown>();
 
+  readonly supportsBindingToComponentInputs = true;
+
   private readonly location = inject(ViewContainerRef);
+  private readonly injector = inject(Injector);
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly pageFactory = inject<PageFactory>(PAGE_FACTORY);
   private readonly viewUtil = inject(ViewUtil);
   private readonly ngZone = inject(NgZone);
+  private readonly inputBinder = inject(INPUT_BINDER, { optional: true });
   private readonly frame: Frame = inject(ElementRef).nativeElement;
-  private readonly stack: NavigationStack;
-  private readonly contexts: ChildrenOutletContexts;
+  private readonly manager: NavigationManager;
+  private readonly name = inject(new HostAttributeToken('name'), { optional: true });
+  /** The stack of the page this outlet is in, if any. */
+  private readonly hostStack = inject(NavigationStack, { optional: true });
+  private stack: NavigationStack | null = null;
+  private contexts: ChildrenOutletContexts | null = null;
+  private ownsStack = false;
 
   /** The live page of each entry. */
   private readonly records = new Map<StackEntry, PageRecord>();
-  /** Pages deactivated while still on screen, destroyed once the frame no longer holds them. */
+  /** Pages deactivated while still in the frame, destroyed once the frame no longer holds them. */
   private readonly leaving = new Set<PageRecord>();
   private current: PageRecord | null = null;
   /** Settles every wait for a native transition, so that a destroyed outlet never stalls the stack. */
@@ -100,14 +132,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
         'NativeScript router: PageStackOutlet needs provideExperimentalNativeScriptRouter() in the application providers.',
       );
     }
-    const name = inject(new HostAttributeToken('name'), { optional: true });
-    if (name && name !== PRIMARY_OUTLET) {
-      throw new Error(
-        `NativeScript router: named outlets ('${name}') are not supported by the experimental router yet.`,
-      );
-    }
-    this.stack = manager.root;
-    this.contexts = this.stack.injector.get(ChildrenOutletContexts);
+    this.manager = manager;
     this.setActionBarVisibility(inject(new HostAttributeToken('actionBarVisibility'), { optional: true }));
     this.frame.on(Frame.navigatedToEvent, this.onFrameNavigatedTo);
     if (isAndroid) {
@@ -123,6 +148,10 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     return (this.current?.componentRef.instance as object) ?? null;
   }
 
+  get activatedComponentRef(): ComponentRef<unknown> | null {
+    return this.current?.componentRef ?? null;
+  }
+
   get activatedRoute(): ActivatedRoute | null {
     return this.current?.route ?? null;
   }
@@ -132,12 +161,29 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   }
 
   ngOnInit(): void {
-    if (this.contexts.getContext(PRIMARY_OUTLET)?.outlet) {
-      throw new Error(
-        'NativeScript router: the root stack already has an outlet. Nested and child page-router-outlets are not supported by the experimental router yet.',
-      );
+    const name = this.name && this.name !== PRIMARY_OUTLET ? this.name : null;
+    const named = name !== null;
+    const root = this.manager.root;
+    if (!this.hostStack && !root.hasOutlet && !this.routes && !named) {
+      this.stack = root;
+    } else {
+      const routes = this.routes ?? (name !== null ? this.manager.routesFor(name) : undefined);
+      if (!routes) {
+        throw new Error(
+          `NativeScript router: this page-router-outlet${named ? ` ('${name}')` : ''} shows a stack of its own, because it is inside a page or the root stack already has an outlet, but it has no routes. ` +
+            'Bind them with [routes], or give the outlet a name and register its routes with provideRouteSet(name, routes) or declare them in the root routes with outlet: name.',
+        );
+      }
+      this.stack = this.manager.createStack({ routes, name: name ?? undefined });
+      this.ownsStack = true;
     }
+    this.contexts = this.stack.injector.get(ChildrenOutletContexts);
     this.stack.attachOutlet(this);
+    if (this.ownsStack) {
+      this.stack.navigateByUrl(this.initialUrl).catch((error) => {
+        console.error(`NativeScript router: the initial navigation of stack '${this.stack?.id}' failed.`, error);
+      });
+    }
   }
 
   ngOnDestroy(): void {
@@ -149,11 +195,16 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     for (const settle of [...this.waits]) {
       settle();
     }
-    if (this.contexts.getContext(PRIMARY_OUTLET)?.outlet === this) {
-      this.contexts.onChildOutletDestroyed(PRIMARY_OUTLET);
+    if (this.stack) {
+      if (this.ownsStack) {
+        this.manager.destroyStack(this.stack);
+      } else {
+        this.stack.detachOutlet(this);
+      }
     }
     const shown = this.current;
     this.current = null;
+    this.unbindInputs();
     for (const record of [...this.records.values(), ...this.leaving]) {
       this.dispose(record);
     }
@@ -163,10 +214,11 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   }
 
   activateWith(route: ActivatedRoute, environmentInjector: EnvironmentInjector | null): void {
+    const stack = this.requireStack();
     if (this.current) {
       throw new Error('NativeScript router: cannot activate an already activated outlet.');
     }
-    const entry = this.stack.activating;
+    const entry = stack.activating;
     if (!entry) {
       throw new Error('NativeScript router: the stack did not say which entry is being activated.');
     }
@@ -177,6 +229,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
       this.leaving.delete(revived);
       this.records.set(entry, revived);
       this.current = revived;
+      this.bindInputs();
       this.activateEvents.emit(revived.componentRef.instance);
       return;
     }
@@ -193,10 +246,23 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
         { provide: Frame, useValue: this.frame },
         { provide: ActivatedRoute, useValue: route },
         { provide: PageRoute, useValue: new PageRoute(route) },
-        { provide: ChildrenOutletContexts, useValue: this.contexts.getOrCreateContext(PRIMARY_OUTLET).children },
-        { provide: Router, useValue: this.stack.router },
-        { provide: NavigationStack, useValue: this.stack },
+        {
+          provide: ChildrenOutletContexts,
+          useValue: this.requireContexts().getOrCreateContext(PRIMARY_OUTLET).children,
+        },
+        { provide: Router, useValue: stack.router },
+        { provide: NavigationStack, useValue: stack },
         { provide: StackEntry, useValue: entry },
+        {
+          provide: RouterExtensions,
+          useFactory: () =>
+            new StackRouterExtensions(
+              this.manager,
+              stack,
+              this.injector.get(NSLocationStrategy),
+              this.injector.get(FrameService),
+            ),
+        },
         { provide: PageService, useClass: PageService },
       ],
       parent: this.location.injector,
@@ -205,38 +271,52 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     const loaderRef = this.location.createComponent(DetachedLoader, {
       index: this.location.length,
       injector,
-      environmentInjector: environmentInjector ?? this.stack.injector,
+      environmentInjector: environmentInjector ?? stack.injector,
     });
     loaderRef.onDestroy(() => injector.destroy());
     this.changeDetector.markForCheck();
 
-    let componentRef: ComponentRef<unknown>;
+    let record: PageRecord;
     try {
-      componentRef = loaderRef.instance.loadComponentInLocation(component);
+      const componentRef = loaderRef.instance.loadComponentInLocation(component);
+      record = {
+        entry,
+        route,
+        page,
+        componentRef,
+        loaderRef,
+        navigating: false,
+        presented: false,
+        disposed: false,
+      };
+      this.current = record;
+      // Inputs are bound before the first change detection, as the stock outlet does.
+      this.bindInputs();
       componentRef.changeDetectorRef.detectChanges();
       const view = componentRef.location.nativeElement;
       this.viewUtil.removeChild(view.parent, view);
       this.viewUtil.appendChild(page, view);
     } catch (error) {
+      this.unbindInputs();
+      this.current = null;
       loaderRef.destroy();
       throw error;
     }
 
-    const record: PageRecord = {
-      entry,
-      route,
-      page,
-      componentRef,
-      loaderRef,
-      navigating: false,
-      presented: false,
-      disposed: false,
-    };
-    // The stack destroys the components of covered entries it drops without going through the outlet.
-    componentRef.onDestroy(() => this.dispose(record));
+    // The stack destroys the components of covered entries it drops without going through the outlet,
+    // and Angular destroys them with the outlet's view. The loader goes later: destroying it now would
+    // take a view out of the container Angular may be tearing down.
+    record.componentRef.onDestroy(() => {
+      if (this.forget(record)) {
+        queueMicrotask(() => {
+          if (!record.loaderRef.hostView.destroyed) {
+            record.loaderRef.destroy();
+          }
+        });
+      }
+    });
     this.records.set(entry, record);
-    this.current = record;
-    this.activateEvents.emit(componentRef.instance);
+    this.activateEvents.emit(record.componentRef.instance);
   }
 
   deactivate(): void {
@@ -244,15 +324,13 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     if (!record) {
       return;
     }
+    this.unbindInputs();
     this.current = null;
     const instance = record.componentRef.instance;
-    if (record.navigating || this.frame.currentPage === record.page) {
+    if (!this.destroyed && this.inFrame(record)) {
       // Router-initiated removals deactivate before the native transition runs; destroying now would
       // blank the page while it animates away.
-      if (this.records.get(record.entry) === record) {
-        this.records.delete(record.entry);
-      }
-      this.leaving.add(record);
+      this.retire(record);
     } else {
       this.dispose(record);
     }
@@ -264,6 +342,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     if (!record) {
       throw new Error('NativeScript router: cannot detach, the outlet is not activated.');
     }
+    this.unbindInputs();
     this.current = null;
     record.componentRef.hostView.detach();
     this.detachEvents.emit(record.componentRef.instance);
@@ -273,6 +352,11 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   attach(ref: ComponentRef<unknown>, route: ActivatedRoute): void {
     const record = [...this.records.values()].find((candidate) => candidate.componentRef === ref);
     if (!record) {
+      if (ref.hostView.destroyed) {
+        // Detached by an outlet that showed this stack before this one; its pages went with it.
+        this.activateWith(route, null);
+        return;
+      }
       throw new Error('NativeScript router: cannot attach a page this outlet did not create.');
     }
     if (record.route !== route) {
@@ -281,6 +365,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     this.current = record;
     ref.hostView.markForCheck();
     ref.changeDetectorRef.reattach();
+    this.bindInputs();
     this.attachEvents.emit(ref.instance);
   }
 
@@ -290,9 +375,11 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     }
     switch (operation.kind) {
       case 'push':
+        await this.navigateTo(operation.entry, operation.kind, []);
+        break;
       case 'replace':
       case 'reset':
-        await this.navigateTo(operation.entry, operation.kind);
+        await this.navigateTo(operation.entry, operation.kind, operation.removed);
         break;
       case 'pop':
         await this.goBackTo(operation.to);
@@ -305,26 +392,51 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     }
   }
 
-  private async navigateTo(entry: StackEntry, kind: 'push' | 'replace' | 'reset'): Promise<void> {
+  private async navigateTo(
+    entry: StackEntry,
+    kind: 'push' | 'replace' | 'reset',
+    removed: readonly StackEntry[],
+  ): Promise<void> {
     const record = this.records.get(entry);
     // No page: the entry was committed before this outlet existed, or left the stack before its turn.
-    if (!record || !this.stack.entries.includes(entry) || this.frame.currentPage === record.page) {
+    if (!record || !this.requireStack().entries.includes(entry) || this.frame.currentPage === record.page) {
       return;
     }
-    const navigation = this.navigationEntry(record, kind === 'reset');
+    const offScreen = !this.frame.isLoaded;
+    const navigation = this.navigationEntry(record, kind === 'reset', offScreen);
     const shown = this.shown(record);
     // The replaced entry may never have reached the frame, and then the page shown is one to keep.
-    if (kind === 'replace' && this.showsRemovedEntry()) {
-      this.frame.replacePage(navigation);
+    // Asked of its page rather than of `currentPage`, which is stale while the frame is behind.
+    const replaced = kind === 'replace' ? this.recordOf(removed[0]) : undefined;
+    if (replaced && this.inFrame(replaced)) {
+      if (this.frame.currentEntry) {
+        this.frame.replacePage(navigation);
+      } else {
+        // `replacePage` needs a page the frame already shows.
+        this.frame.navigate({ ...navigation, clearHistory: this.requireStack().entries.length === 1 });
+      }
     } else {
       this.frame.navigate(navigation);
     }
-    await shown;
+    await this.settled(shown, offScreen);
   }
 
   private async goBackTo(entry: StackEntry): Promise<void> {
     const record = this.records.get(entry);
-    if (this.destroyed || !record || this.frame.currentPage === record.page) {
+    if (this.destroyed || !record) {
+      return;
+    }
+    const offScreen = !this.frame.isLoaded;
+    if (this.behind()) {
+      // The frame has not applied earlier operations yet (it is off screen, or a transition was given
+      // up on), so the page to return to may not be in its back stack yet. A stack pops one page at a
+      // time: going back one step from where the pending navigations leave the frame reaches it.
+      const shown = this.shown(record);
+      this.frame.goBack();
+      await this.settled(shown, offScreen);
+      return;
+    }
+    if (this.frame.currentPage === record.page) {
       return;
     }
     const target = this.frame.backStack.find((candidate) => candidate.resolvedPage === record.page);
@@ -333,23 +445,31 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
       this.frame.goBack(target);
     } else if (this.frame.currentPage) {
       // The page was created after its entry was covered, so the frame never held it.
-      this.frame.replacePage(this.navigationEntry(record, false));
+      this.frame.replacePage(this.navigationEntry(record, false, offScreen));
     } else {
-      this.frame.navigate(this.navigationEntry(record, false));
+      this.frame.navigate(this.navigationEntry(record, false, offScreen));
     }
-    await shown;
+    await this.settled(shown, offScreen);
   }
 
-  private showsRemovedEntry(): boolean {
-    const page = this.frame.currentPage;
-    if (!page) {
-      return false;
-    }
-    const shown = [...this.records.values(), ...this.leaving].find((record) => record.page === page);
-    return !shown || !this.stack.entries.includes(shown.entry);
+  /**
+   * A frame that is not loaded holds navigations until it is loaded again, and applies them in
+   * order. Nothing is visible to wait for, so the next operation is handed over straight away.
+   */
+  private settled(shown: Promise<void>, offScreen: boolean): Promise<void> {
+    return offScreen ? Promise.resolve() : shown;
   }
 
-  private navigationEntry(record: PageRecord, clearHistory: boolean): NavigationEntry {
+  /** Whether the frame has been asked to show a page it has not shown yet. */
+  private behind(): boolean {
+    return [...this.records.values(), ...this.leaving].some((record) => record.navigating);
+  }
+
+  private recordOf(entry: StackEntry | undefined): PageRecord | undefined {
+    return entry && (this.records.get(entry) ?? [...this.leaving].find((record) => record.entry === entry));
+  }
+
+  private navigationEntry(record: PageRecord, clearHistory: boolean, offScreen: boolean): NavigationEntry {
     const options: NavigationOptions = record.entry.steps[0].extras;
     const page = record.page;
     // Every field is set: `replacePage` merges the new entry into the one it replaces.
@@ -357,16 +477,54 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
       create: () => page,
       context: { activatedRoute: record.route },
       clearHistory,
-      animated: options.animated,
-      transition: options.transition,
+      // Nobody saw the state before an operation applied while the frame was off screen.
+      animated: offScreen ? false : options.animated,
+      transition: offScreen ? undefined : options.transition,
     };
   }
 
-  /** Resolves when the frame has shown the page, or when this outlet is destroyed. */
+  /**
+   * Resolves when the frame has shown the page, when this outlet is destroyed, or when the frame has
+   * spent {@link TRANSITION_TIMEOUT_MS} loaded without showing it. Time the frame spends unloaded
+   * does not count: it holds its navigations until it is loaded again.
+   */
   private shown(record: PageRecord): Promise<void> {
     record.navigating = true;
     return new Promise<void>((resolve) => {
+      let remaining = TRANSITION_TIMEOUT_MS;
+      let startedAt = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const run = () => {
+        if (timer === undefined) {
+          startedAt = Date.now();
+          timer = this.ngZone.runOutsideAngular(() => setTimeout(giveUp, remaining));
+        }
+      };
+      const pause = () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+          remaining -= Date.now() - startedAt;
+        }
+      };
+      const stopWatching = () => {
+        pause();
+        this.frame.off(View.loadedEvent, run);
+        this.frame.off(View.unloadedEvent, pause);
+      };
+      const giveUp = () => {
+        timer = undefined;
+        stopWatching();
+        if (isDevMode()) {
+          console.warn(
+            `NativeScript router: the frame did not finish showing '${this.stack?.router.serializeUrl(record.entry.url)}' within ${TRANSITION_TIMEOUT_MS} ms. Later navigations of stack '${this.stack?.id}' no longer wait for it.`,
+          );
+        }
+        // The page listener stays: when the transition does finish, the page is known to be shown.
+        this.ngZone.run(() => resolve());
+      };
       const settle = () => {
+        stopWatching();
         record.page.off(Page.navigatedToEvent, settle);
         this.waits.delete(settle);
         record.navigating = false;
@@ -374,19 +532,54 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
       };
       this.waits.add(settle);
       record.page.on(Page.navigatedToEvent, settle);
+      this.frame.on(View.loadedEvent, run);
+      this.frame.on(View.unloadedEvent, pause);
+      if (this.frame.isLoaded) {
+        run();
+      }
     });
   }
 
+  /** Whether the frame holds the page or has been asked to show it. */
+  private inFrame(record: PageRecord): boolean {
+    return (
+      record.navigating ||
+      this.frame.currentPage === record.page ||
+      this.frame.backStack.some((backstackEntry) => backstackEntry.resolvedPage === record.page)
+    );
+  }
+
+  /** Keeps a page that has left the stack until the frame lets go of it. */
+  private retire(record: PageRecord): void {
+    if (this.records.get(record.entry) === record) {
+      this.records.delete(record.entry);
+    }
+    this.leaving.add(record);
+  }
+
   private release(entry: StackEntry): void {
-    const record = this.records.get(entry) ?? [...this.leaving].find((candidate) => candidate.entry === entry);
-    if (record && record !== this.current) {
+    const record = this.recordOf(entry);
+    if (!record || record === this.current) {
+      return;
+    }
+    if (this.inFrame(record)) {
+      this.retire(record);
+    } else {
       this.dispose(record);
     }
   }
 
   private dispose(record: PageRecord): void {
+    if (this.forget(record)) {
+      record.componentRef.destroy();
+      record.loaderRef.destroy();
+    }
+  }
+
+  /** Drops the outlet's bookkeeping for a page; false when that was done already. */
+  private forget(record: PageRecord): boolean {
     if (record.disposed) {
-      return;
+      return false;
     }
     record.disposed = true;
     this.leaving.delete(record);
@@ -394,10 +587,18 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
       this.records.delete(record.entry);
     }
     if (this.current === record) {
+      this.unbindInputs();
       this.current = null;
     }
-    record.componentRef.destroy();
-    record.loaderRef.destroy();
+    return true;
+  }
+
+  private bindInputs(): void {
+    this.inputBinder?.bindActivatedRouteToOutletComponent(this as unknown as PageRouterOutlet);
+  }
+
+  private unbindInputs(): void {
+    this.inputBinder?.unsubscribeFromRouteData(this as unknown as PageRouterOutlet);
   }
 
   /**
@@ -406,7 +607,8 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
    * stack has already dropped those entries.
    */
   private readonly onFrameNavigatedTo = () => {
-    if (this.destroyed) {
+    const stack = this.stack;
+    if (this.destroyed || !stack) {
       return;
     }
     this.ngZone.run(() => {
@@ -419,12 +621,12 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
           record.presented = true;
         }
       }
-      const removed = this.stack.entries.filter((entry) => {
+      const removed = stack.entries.filter((entry) => {
         const record = this.records.get(entry);
-        return !!record && record.presented && !held.has(record.page);
+        return !!record && record.presented && !record.navigating && !held.has(record.page);
       });
       if (removed.length > 0) {
-        this.stack.nativeRemoved(removed.reverse());
+        stack.nativeRemoved(removed.reverse());
       }
       for (const record of [...this.leaving]) {
         if (!record.navigating && !held.has(record.page)) {
@@ -434,17 +636,58 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     });
   };
 
-  /** Android lets a back press be refused before anything native happens. */
+  /**
+   * Android lets a back press be refused before anything native happens. Every outlet hears the
+   * press; only the one whose frame is about to go back answers.
+   */
   private readonly onBackPressed = (args: AndroidActivityBackPressedEventData) => {
-    if (this.destroyed || args.cancel || Frame.topmost() !== this.frame || !this.frame.canGoBack()) {
+    const stack = this.stack;
+    if (this.destroyed || !stack || args.cancel || frameGoingBack(args) !== this.frame) {
       return;
     }
-    if (!this.ngZone.run(() => this.stack.canNativePop())) {
+    if (!this.ngZone.run(() => stack.canNativePop())) {
       args.cancel = true;
     }
   };
 
+  private requireStack(): NavigationStack {
+    if (!this.stack) {
+      throw new Error('NativeScript router: the outlet is used before it was initialised.');
+    }
+    return this.stack;
+  }
+
+  private requireContexts(): ChildrenOutletContexts {
+    if (!this.contexts) {
+      throw new Error('NativeScript router: the outlet is used before it was initialised.');
+    }
+    return this.contexts;
+  }
+
   private setActionBarVisibility(visibility: string | null): void {
     this.frame.actionBarVisibility = visibility === 'always' || visibility === 'never' ? visibility : 'auto';
   }
+}
+
+/**
+ * The frame that `@nativescript/core` is about to send back for this press: the topmost frame if it
+ * can go back; for the activity's back press, otherwise the nearest ancestor frame that can. A press
+ * inside a modal only ever reaches the topmost frame (`View.onBackPressed`).
+ */
+function frameGoingBack(args: AndroidActivityBackPressedEventData): Frame | undefined {
+  const top = Frame.topmost();
+  if (!top || top.canGoBack()) {
+    return top;
+  }
+  if (args.object instanceof View) {
+    return undefined;
+  }
+  let view = top.parent;
+  while (view) {
+    if (view instanceof Frame && view.canGoBack()) {
+      return view;
+    }
+    view = view.parent;
+  }
+  return undefined;
 }

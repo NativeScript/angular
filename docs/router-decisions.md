@@ -194,8 +194,65 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **Where:** `page-stack-outlet.ts`, `onBackPressed`.
 - **Not proven:** nothing has run on Android.
 
+### D28. Every `page-router-outlet` is one stack
+
+- **What:** an outlet shows the root stack when it is not inside a page of another stack, the root stack has no outlet yet, and it has neither `[routes]` nor a name. Any other outlet creates a stack of its own, from `[routes]` or, for a named outlet, from `provideRouteSet(name, …)` / root routes declared with `outlet: name` (D25), and navigates it to `[initialUrl]` (default `''`). That stack is destroyed with the outlet; the root stack is only detached.
+- **Why:** it makes modals, tabs and nested frames the same thing — an independent stack with its own router — which is what the design asks for, without the URL partitioning that has not been designed in detail yet.
+- **Where:** `page-stack-outlet.ts`, `ngOnInit` and `ngOnDestroy`.
+- **Proven:** modal with its own stack, navigating the root underneath it, a named child outlet (device).
+
+### D29. A parent router does not route its child stacks
+
+- **What:** legacy URLs such as `/home/(feed:x)` and `navigate([{ outlets: { feed: […] } }])` issued on the parent do not move a child stack. A child is navigated through its own router: `inject(Router)` or `inject(RouterExtensions)` inside one of its pages, or `relativeTo` one of its routes.
+- **Why:** forwarding from the parent is the "partitioning" of design §5, which is not built.
+- **What a legacy app has to change:** a nested outlet needs a name (with routes declared as `outlet: 'name'` at the top level of the root config, or registered with `provideRouteSet`) or `[routes]`, plus an `initialUrl`; navigations aimed at it have to go through the child's router.
+- **To reverse:** implement the forwarding (design §5, "Recognition across stack boundaries").
+
+### D30. `RouterExtensions` keeps its token and its API, on stacks
+
+- **What:** under the experimental provider the legacy `RouterExtensions` token resolves to a replacement. Inside a page it is bound to that page's stack. `navigate` goes to the stack of `relativeTo`, else the bound stack, else the root. `back`, `canGoBack`, `backToPreviousPage` and `canGoBackToPreviousPage` apply to the stack of `relativeTo`, else the bound stack, else the active one (D26). The `outlets` option of `back()` is ignored with a development warning. `back()` and `backToPreviousPage()` return the promise of the navigation. `locationStrategy` is an inert stand-in (D31).
+- **Why:** existing application code and legacy's `nsRouterLink` inject this class; keeping the token means they work unchanged.
+- **Where:** `router-extensions.ts`; provided in `provide.ts` and per page in `page-stack-outlet.ts`.
+- **Proven:** `navigate` with `clearHistory`, `back`, `canGoBack`, back from inside a modal page, `nsRouterLink` (device).
+
+### D31. The legacy location strategy is replaced by a stand-in that does nothing
+
+- **What:** `NSLocationStrategy` is injected by the dialog services, which call its modal-depth methods. Under the experimental provider that token resolves to an object whose `_beginModalNavigation` and `_closeModalNavigation` are no-ops.
+- **Why:** those services cannot be changed without affecting the legacy router, and the depth bookkeeping has no meaning when a modal's outlet simply has its own stack.
+- **Where:** `inert-location-strategy.ts`.
+- **Consequence to know:** application code that reaches into `NSLocationStrategy` for anything else gets `undefined`.
+
+### D32. Component input binding reuses legacy's binder; its options are not taken over
+
+- **What:** `withComponentInputBinding()` is detected the way legacy detects it and legacy's binder is provided with default options.
+- **Where:** `provide.ts`; the outlet binds in `activateWith`/`attach` and unbinds in `deactivate`/`detach`.
+- **To reverse:** use `provideComponentInputBinding(options)` next to the provider when options are needed.
+
+### D33. A native transition gets ten seconds
+
+- **What:** if a page the frame was asked to show has not reported `navigatedTo` after 10 s **while the frame is on screen**, the outlet logs a development warning and lets the stack's queue continue. The clock is stopped while the frame is not loaded. A transition that lands late is still recognised.
+- **Why:** nothing else recovers a queue whose transition never completes. Ten seconds is roughly thirty times a stock transition and above any custom one.
+- **Where:** `page-stack-outlet.ts`, `TRANSITION_TIMEOUT_MS`.
+
+### D34. Operations on a stack that is not on screen are applied later, without animation
+
+- **What:** when the outlet's frame is not loaded (its page is covered), a push, replace or pop is handed to the frame without animation and counted as done at once; the frame applies it, in order, when it is loaded again.
+- **Why:** it is what makes scenario C8 work ("accept and go to user"), and `@nativescript/core` already holds navigations requested on an unloaded frame.
+- **Where:** `page-stack-outlet.ts` (`behind` and the navigation entry it builds).
+- **Consequence to know:** `stack.whenSettled()` for such a stack resolves before the frame has applied anything.
+- **Proven:** one navigation, push-push-back, and push-then-replace while covered (device, iOS).
+
+### D35. Child stacks may stay empty
+
+- **What:** a child stack is created without the "cannot be empty" rule (D11), so a rejected first navigation is an ordinary cancellation.
+- **To reverse:** pass `required` when the outlet creates the stack.
+
 ## Known gaps
 
-- **A native transition that never completes stalls the stack's operation queue.** Nothing times out. Seen in tests when the frame was taken off screen mid-push.
-- **`withComponentInputBinding` has no effect** with `PageStackOutlet` yet.
-- **Legacy test flake, not caused by this work:** the first UI spec to run after launch can fail because the test runner's root frame is still navigating (`testingRootView()` does not wait for it). The new spec waits for the frame's navigation queue itself.
+- **`routerLinkActive`/`router.isActive` are stale after going back.** Upstream reads the router's last successful navigation, which the stack's own back does not update. Seen on a device: after `/home` → `/other` → back, the `/home` link is not marked active again.
+- **Going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck (iOS).** `@nativescript/core`'s page controller skips finishing the transition while it presents another controller. A forward push under a modal completes once the modal closes.
+- **A push on the root while a modal covers it waits out the ten-second watchdog** before the queue moves on, because the frame is loaded but the transition does not finish until the modal is gone. Open question: should "covered by a modal" count as not on screen (D34)?
+- **`Frame.topmost()` can be a hidden frame.** `@nativescript/core` moves a frame to the top of its frame stack when it is navigated, even while unloaded, so after navigating a covered child stack (C8) the "topmost" frame is that hidden one. This affects Android's own back handling and anything that falls back to `Frame.topmost()`, including the dialog services.
+- **Nothing has run on Android.** The back-press handling (D24) and replace on a covered frame are unverified there.
+- **An outlet re-attached to a stack that outlived its previous outlet** recreates pages whose components the old outlet destroyed; untested.
+- **Legacy test flake, not caused by this work:** the first UI spec to run after launch can fail because the test runner's root frame is still navigating (`testingRootView()` does not wait for it). The new specs wait for the frame's navigation queue themselves.

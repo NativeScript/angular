@@ -1,6 +1,8 @@
 /** @experimental */
 export { provideExperimentalNativeScriptRouter } from './provide';
 /** @experimental */
+export { provideRouteSet } from './core/provide';
+/** @experimental */
 export { PageStackOutlet } from './page-stack-outlet';
 /** @experimental */
 export { NavigationManager } from './core/manager';
