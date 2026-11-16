@@ -14,6 +14,7 @@ import {
   OutletContext,
   Router,
   RouterState,
+  Routes,
   UrlTree,
   VERSION,
 } from '@angular/router';
@@ -136,6 +137,14 @@ export function probeRouterInternals(injector: EnvironmentInjector): RouterInter
     scratch.destroy();
   }
 }
+
+/** A named set of routes that stacks of that name show. Registered with `provideRouteSet`. */
+export interface RouteSet {
+  readonly name: string;
+  readonly routes: Routes;
+}
+
+export const ROUTE_SETS = new InjectionToken<RouteSet[]>('NativeScript router route sets');
 
 /** Provided by applications that have to pick how the internals are obtained; see {@link probeRouterInternals}. */
 export const ROUTER_INTERNALS = new InjectionToken<RouterInternals>('NativeScript router internals');

@@ -3,7 +3,7 @@ import { NavigationEnd, Router, Routes } from '@angular/router';
 import { FakeHost } from '../testing/fake-host';
 import { createRootInjector } from '../testing/harness';
 import { NavigationManager } from './manager';
-import { provideStackRouter } from './provide';
+import { provideRouteSet, provideStackRouter } from './provide';
 import { StackRouter } from './stack-router';
 
 class Home {}
@@ -56,6 +56,35 @@ describe('provideStackRouter', () => {
     expect(router.url).toBe('/detail');
     expect(manager.root.entries.length).toBe(2);
     expect(manager.stackForRoute(router.routerState.root.firstChild!)).toBe(manager.root);
+    injector.destroy();
+  });
+
+  it('resolves the routes of a named stack from registered sets, then from the root config', () => {
+    const picker: Routes = [{ path: 'pick', component: Detail }];
+    const injector = createRootInjector([
+      provideStackRouter([...routes, { path: 'sheet', component: Detail, outlet: 'sheet' }]),
+      provideRouteSet('picker', picker),
+      { provide: ApplicationRef, useValue: { components: [] } },
+    ]);
+    const manager = injector.get(NavigationManager);
+
+    expect(manager.routesFor('picker')).toEqual(picker);
+    expect(manager.routesFor('sheet')).toEqual([{ path: 'sheet', component: Detail }]);
+    expect(manager.routesFor('unknown')).toBeUndefined();
+    injector.destroy();
+  });
+
+  it('tracks the stack that was active last, falling back when it is destroyed', async () => {
+    const { injector, router, manager } = bootstrap();
+    await router.navigateByUrl('/detail');
+    expect(manager.active).toBe(manager.root);
+
+    const modal = manager.createStack({ routes });
+    await modal.navigateByUrl('/detail');
+    expect(manager.active).toBe(modal);
+
+    manager.destroyStack(modal);
+    expect(manager.active).toBe(manager.root);
     injector.destroy();
   });
 });

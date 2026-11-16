@@ -1,9 +1,17 @@
 import { LocationStrategy } from '@angular/common';
 import { EnvironmentInjector, EnvironmentProviders, inject, makeEnvironmentProviders } from '@angular/core';
 import { provideRouter, Router, RouterFeatures, Routes } from '@angular/router';
-import { probeRouterInternals, ROUTER_INTERNALS } from './internals';
+import { probeRouterInternals, ROUTE_SETS, ROUTER_INTERNALS } from './internals';
 import { NavigationManager } from './manager';
 import { StackLocationStrategy } from './stack-router';
+
+/**
+ * Registers the routes that stacks named `name` show: a modal, a tab, a second window. Several
+ * registrations under one name add up.
+ */
+export function provideRouteSet(name: string, routes: Routes): EnvironmentProviders {
+  return makeEnvironmentProviders([{ provide: ROUTE_SETS, multi: true, useValue: { name, routes } }]);
+}
 
 /**
  * The part of the router's setup that does not depend on NativeScript: the root `Router` is the

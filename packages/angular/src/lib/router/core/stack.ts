@@ -95,8 +95,8 @@ export class NavigationStack {
   private restoring: StackEntry | null = null;
   private operations: Promise<void> = Promise.resolve();
   private presenter: StackPresenter | null = null;
-  private readonly presented: Promise<StackPresenter>;
-  private presentWith!: (presenter: StackPresenter) => void;
+  /** Operations that are waiting for a presenter. */
+  private readonly unpresented: Array<(presenter: StackPresenter) => void> = [];
   /** Entry whose `canDeactivate` guards have been asked about a native pop that is starting. */
   private askedAboutNativePop: StackEntry | null = null;
   private disposed = false;
@@ -107,12 +107,6 @@ export class NavigationStack {
     private readonly options: StackOptions,
   ) {
     this.name = options.name ?? null;
-    this.presented = new Promise<StackPresenter>((resolve) => {
-      this.presentWith = (presenter) => {
-        this.presenter = presenter;
-        resolve(presenter);
-      };
-    });
     if (options.presenter) {
       this.presentWith(options.presenter);
     }
@@ -203,6 +197,32 @@ export class NavigationStack {
       outlet.activateWith(context.route, context.injector);
     }
     this.presentWith(outlet);
+    this.manager.activated(this);
+  }
+
+  /** Whether an outlet currently shows this stack. */
+  get hasOutlet(): boolean {
+    return !!this.contexts.getContext(PRIMARY_OUTLET)?.outlet;
+  }
+
+  /**
+   * Unbinds an outlet that is going away while the stack lives on. Operations queue up again until
+   * another outlet attaches, which is then asked to create the current page anew.
+   */
+  detachOutlet(outlet: StackOutletHost): void {
+    if (this.contexts.getContext(PRIMARY_OUTLET)?.outlet === outlet) {
+      this.contexts.onChildOutletDestroyed(PRIMARY_OUTLET);
+    }
+    if (this.presenter === outlet) {
+      this.presenter = null;
+    }
+  }
+
+  private presentWith(presenter: StackPresenter): void {
+    this.presenter = presenter;
+    for (const resume of this.unpresented.splice(0)) {
+      resume(presenter);
+    }
   }
 
   /** Resolves once every native operation queued so far has been performed. */
@@ -352,6 +372,7 @@ export class NavigationStack {
       this.inPlace = !!top && !extras?.clearHistory && samePage(event.state, top.snapshot);
     } else if (event instanceof NavigationEnd) {
       this.finish();
+      this.manager.activated(this);
     } else if (event instanceof NavigationError) {
       this.undoCommit();
     } else if (event instanceof NavigationCancel) {
@@ -647,7 +668,9 @@ export class NavigationStack {
       .then(() =>
         this.presenter
           ? this.presenter.perform(operation)
-          : this.presented.then((presenter) => presenter.perform(operation)),
+          : new Promise<StackPresenter>((resolve) => this.unpresented.push(resolve)).then((presenter) =>
+              presenter.perform(operation),
+            ),
       )
       .catch((error) => {
         console.error(`NativeScript router: presenting a '${operation.kind}' on stack '${this.id}' failed.`, error);

@@ -17,6 +17,7 @@ import {
   UrlSerializer,
 } from '@angular/router';
 import { of } from 'rxjs';
+import { FakeHost } from '../testing/fake-host';
 import { createStackHarness, StackHarness } from '../testing/harness';
 
 class PageA {}
@@ -256,6 +257,26 @@ describe('NavigationStack', () => {
       expect(h.host.native).toEqual([...h.stack.entries]);
       expect(h.host.kinds).toEqual(['push', 'push', 'push']);
       expect(h.host.skipped.map((operation) => operation.kind)).toEqual(['pop']);
+    });
+
+    it('queues operations again when its outlet goes away, and shows the current page in the next one', async () => {
+      h = createStackHarness(plain);
+      await h.stack.navigateByUrl('/a');
+      expect(h.stack.hasOutlet).toBe(true);
+
+      h.stack.detachOutlet(h.host);
+      expect(h.stack.hasOutlet).toBe(false);
+      await h.stack.navigateByUrl('/b');
+      await flush();
+      expect(h.host.kinds).toEqual(['push']);
+
+      const next = new FakeHost();
+      next.stack = h.stack;
+      h.stack.attachOutlet(next);
+      await h.stack.whenSettled();
+
+      expect(next.log).toEqual(['create:b']);
+      expect(next.kinds).toEqual(['push']);
     });
 
     it('goes back when the stack is asked through Location', async () => {

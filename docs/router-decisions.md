@@ -117,6 +117,27 @@ Newest entries are at the bottom of each section.
 - **Why:** each stack has its own router and outlet tree, so there is nothing for the name to disambiguate there.
 - **Where:** `core/stack.ts`, `attachOutlet`.
 
+### D25. Where a named stack gets its routes
+
+- **What:** a stack named `x` shows the routes registered with `provideRouteSet('x', routes)`; if there are none, the top-level routes of the root config declared with `outlet: 'x'`. Inside the stack those routes are primary.
+- **Why:** you said route sets should come from both places (Q7). Registered sets win so that a set can be moved out of the root config without the two adding up.
+- **Where:** `core/manager.ts`, `routesFor`; `core/provide.ts`, `provideRouteSet`.
+- **Consequence to know:** routes declared with `outlet: 'x'` in the root config are still seen by the root stack's own router as named-outlet routes. Nothing renders them there.
+
+### D26. "The active stack" is the one that navigated or got an outlet most recently
+
+- **What:** `NavigationManager.active` is that stack; when it is destroyed, the one before it becomes active again.
+- **Why:** a `back()` that names no stack (the root-level `RouterExtensions.back()`, as in legacy) needs a target. You said applications and plugins should set the active tree themselves (Q9); this is only the default until that API exists.
+- **Where:** `core/manager.ts`, `active` and `activated`.
+- **To reverse:** replace the bookkeeping with an explicit `setActive` driven by tab views and presenters.
+
+### D27. An outlet can detach from a stack that lives on
+
+- **What:** `stack.detachOutlet(outlet)` makes operations queue up again; the next outlet that attaches is asked to create the current page anew.
+- **Why:** the root outlet can be destroyed and recreated (root view reset) while the stack, its history and its router stay.
+- **Where:** `core/stack.ts`, `detachOutlet`.
+- **Consequence to know:** pages of covered entries held by the old outlet are gone with it; they are created again when returned to (D15).
+
 ## NativeScript layer (`packages/angular/src/lib/router`, outside `core/`)
 
 Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-router.spec.ts` unless an entry says otherwise.
