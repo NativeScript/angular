@@ -397,11 +397,46 @@ None of these block the design; each one removes a runtime recovery from `intern
 - **Route-set syntax.** The provider feature, the `present()` option and any custom routes syntax in §5 are placeholders.
 - **Experimental provider.** Its name, and the criteria for taking over `provideNativeScriptRouter`.
 
-## 13. Suggested phasing
+## 13. Status and what is next
 
-1. **Headless core.** *Done:* a stock router per stack with the stack/entry model, the commit hook, going back and native removals outside the pipeline, steps that stay on the page, teardown, the §7 guard rules, an outlet that can attach late, and a headless provider that makes the root `Router` the root stack's router; tested in Jest against a fake outlet, no device. *Not done:* the guard context injectable, child stacks and partitioning, the aggregate `Router` with composite URL.
-2. **Single window parity.** Stack outlet on `Frame`, forward and back navigation, `clearHistory`/`replaceUrl`, existing demo-app router specs passing, behind the experimental provider.
-3. **Modals as stacks.** Dialog services on the presenter contract; `navigationDepth` family removed.
-4. **Guards on native back.** Core hooks from §11, policy from §7.4, guard context injectable.
-5. **Named, multi-instance and embedded stacks.** Tabs and the active tree, addressing rules, composite URL, cross-stack grouped navigations.
-6. **Windows, custom presenters, state restoration.**
+Implemented and committed on `feat/native-router` (see `docs/router-decisions.md` for the choices made on the way and `docs/router-scenarios.md` for what is tested):
+
+- **Core** (`router/core`, Jest, no device): a stock router per stack; entries and steps; back and native removals outside the pipeline; the §7 guard rules; layers, the positional active stack and selection; entries owning embedded stacks; named route sets; a headless provider.
+- **NativeScript layer, proven on an iOS simulator:** `provideExperimentalNativeScriptRouter`; `PageStackOutlet` (same `page-router-outlet` selector) for the root stack, for stacks embedded in a page and for stacks in a dialog; `RouterExtensions` on stacks under its legacy token; legacy `nsRouterLink`/`nsRouterLinkActive` unchanged; component input binding; navigating a stack that is not on screen; native back over one or several pages.
+
+Not built yet, roughly in the order they matter:
+
+1. **Android.** Nothing is proven there yet.
+2. **Tab views and root-layout overlays calling `select`/`bringToFront`.** Until then the first embedded stack of a page counts as selected and layers stay in creation order.
+3. **The rest of back bubbling (§7.5):** a modal's root closing the modal, leaving the app from the window's root.
+4. **A parent routing its child stacks** (§5, legacy `/home/(feed:x)` URLs and `{ outlets: … }` commands), and with it the composite URL and the aggregate root `Router` of §4.
+5. **The guard context injectable** (§7.4) and a back-gesture hook on iOS (§11).
+6. **Windows** and state restoration.
+
+### Trying it
+
+```ts
+// main.ts
+bootstrapApplication(AppComponent, {
+  providers: [
+    provideExperimentalNativeScriptRouter(routes),           // instead of provideNativeScriptRouter
+    provideRouteSet('picker', pickerRoutes),                 // routes for stacks named "picker"
+  ],
+});
+
+// app.component.ts — the root stack
+@Component({ imports: [PageStackOutlet], template: `<page-router-outlet></page-router-outlet>` })
+export class AppComponent {}
+
+// a dialog or a page with a stack of its own
+@Component({
+  imports: [PageStackOutlet],
+  template: `<page-router-outlet name="picker" initialUrl="/choose"></page-router-outlet>`,
+})
+export class PickerHost {}
+
+// inside any page
+const router = inject(Router);                 // the router of the stack this page is in
+const extensions = inject(RouterExtensions);   // same API as before, bound to that stack
+const manager = inject(NavigationManager);     // every stack: manager.active, manager.find('picker'), manager.back()
+```
