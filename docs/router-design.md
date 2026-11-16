@@ -92,6 +92,17 @@ Presented stacks under a window form an **ordered list, not a strict LIFO**. Not
 
 **NavigationManager** — the one application-wide object. Owns the tree above, routes requests to stacks, coordinates navigations that span stacks, tracks the *active tree* (§8), and is the single place native events are reconciled.
 
+### Layers and the active stack **[decided 2026-11-16]**
+
+A stack is either **embedded** in a page of another stack (a tab, a nested frame) or the root of a **layer**: the window's content, a modal, an overlay opened through a root layout.
+
+- **Layers are an ordered list, not a nest.** Overlays opened through a root layout can be moved up and down, like windows, and modals are not guaranteed to close top first (Android). A layer can be removed from anywhere in the order and the order can change.
+- **Navigating never changes the order.** Switching a tab programmatically, or navigating any stack, while a modal is on top leaves the modal on top. Only presenting, dismissing, reordering and selecting change what is active.
+- **The active stack is found by position, not by recency:** the top layer, then the selected embedded stack of each stack's top entry, down to the innermost. It is the target of system back and of a `back()` that names no stack.
+- An embedded stack hosted by an entry that is covered is unreachable until that entry is on top again; its selection and history are kept.
+
+`docs/router-scenarios.md` lists the situations this has to get right; they are the acceptance tests for the model.
+
 ### What disappears
 
 `navigationDepth`, `showingModal`, `isPageNavigationBack`, the synthetic `popstate`, URL-tree surgery, the reuse-strategy cache and its mark-for-clear logic. Closing a modal discards its stack; nothing else changes. Navigating a stack that is currently covered by a modal is an ordinary navigation on that stack.
@@ -182,6 +193,10 @@ A plain outlet is not a boundary: its routes are part of the hosting entry and c
 - `backToPreviousPage()`, and any native gesture or button that pops the page, removes the page together with all of its in-place steps.
 
 Because the expectations differ from a page, using `<router-outlet>` where a stack outlet was probably meant produces a development-mode warning.
+
+### No empty outlets **[decided 2026-11-16]**
+
+Legacy needs `ns-empty-outlet`, a component that wraps an extra `page-router-outlet` (an extra `Frame`), because Angular gives a component-less named-outlet route with children a stand-in component that renders a `<router-outlet>`. The new router has no such thing and creates no frame for it: a named stack's routes are primary routes of that stack's own router, so Angular's stand-in never comes into play, and a component-less route with children is just a path prefix.
 
 ## 6. Navigation pipeline
 
@@ -368,6 +383,9 @@ None of these block the design; each one removes a runtime recovery from `intern
 | 12 | Rejected first entry with no destination | Navigation error, stack left empty; guards are expected to redirect or navigate (§7.2) |
 | 13 | Composite URL syntax | Serialized like named outlets; outlet key is the stack's name (if any) plus a unique, stable id (§4) |
 | 14 | Reusing upstream (2026-11-16) | Re-provide a stock router per stack; recover the unexported classes at runtime, with a note; no vendored code and no pinned Angular version (§9) |
+| 15 | Layers (2026-11-16) | Ordered and reorderable, closable in any order; navigating or selecting a tab never raises a layer; the active stack is found by position (§3) |
+| 16 | Empty outlets (2026-11-16) | Gone: no stand-in component and no extra frame for component-less named routes (§5) |
+| 17 | Scenarios (2026-11-16) | A catalog of varied cases the model is tested against (`docs/router-scenarios.md`) |
 
 ### Still open
 

@@ -126,6 +126,8 @@ Newest entries are at the bottom of each section.
 
 ### D26. "The active stack" is the one that navigated or got an outlet most recently
 
+> **Superseded by your 2026-11-16 decision** (design §3, "Layers and the active stack"): the active stack must be found by position, because navigating a background stack or tab must not make it active. This entry describes what the code does until that change lands.
+
 - **What:** `NavigationManager.active` is that stack; when it is destroyed, the one before it becomes active again.
 - **Why:** a `back()` that names no stack (the root-level `RouterExtensions.back()`, as in legacy) needs a target. You said applications and plugins should set the active tree themselves (Q9); this is only the default until that API exists.
 - **Where:** `core/manager.ts`, `active` and `activated`.
