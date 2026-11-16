@@ -1,0 +1,33 @@
+{
+  "files": [
+    "apply_redirects.ts",
+    "components/empty_outlet.ts",
+    "create_router_state.ts",
+    "create_url_tree.ts",
+    "errors.ts",
+    "events.ts",
+    "models.ts",
+    "navigation_canceling_error.ts",
+    { "path": "navigation_transition.ts", "mode": "types" },
+    "operators/activate_routes.ts",
+    "operators/check_guards.ts",
+    "operators/prioritized_guard_value.ts",
+    "operators/resolve_data.ts",
+    "recognize.ts",
+    "route_reuse_strategy.ts",
+    "router_config_loader.ts",
+    "router_outlet_context.ts",
+    "router_state.ts",
+    "shared.ts",
+    "url_tree.ts",
+    "utils/abort_signal_to_observable.ts",
+    "utils/collection.ts",
+    "utils/config.ts",
+    "utils/config_matching.ts",
+    "utils/first_value_from.ts",
+    "utils/navigations.ts",
+    "utils/preactivation.ts",
+    "utils/tree.ts",
+    "utils/type_guards.ts"
+  ]
+}

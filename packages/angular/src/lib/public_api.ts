@@ -42,7 +42,6 @@ export * from './file-system';
 export * from './nativescript-common.module';
 export * from './loading.service';
 export * from './detached-loader-utils';
-// export * from './router/router.module';
 export {
   AppLaunchView,
   AppRunOptions,

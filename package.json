@@ -34,7 +34,8 @@
     "demo.vision": "nx debug nativescript-demo-ng visionos -c=prod",
     "demo.clean": "nx clean nativescript-demo-ng",
     "release.angular": "nx release --groups=angular",
-    "release.zone-js": "nx release --groups=zone-js"
+    "release.zone-js": "nx release --groups=zone-js",
+    "router:sync-upstream": "node tools/router/sync-upstream.mjs"
   },
   "dependencies": {
     "@angular/animations": "22.0.8",
