@@ -1,4 +1,11 @@
-import { ComponentRef, EnvironmentInjector, ProviderToken, Type } from '@angular/core';
+import {
+  ComponentRef,
+  createEnvironmentInjector,
+  EnvironmentInjector,
+  InjectionToken,
+  ProviderToken,
+  Type,
+} from '@angular/core';
 import {
   ActivatedRoute,
   ActivatedRouteSnapshot,
@@ -66,19 +73,8 @@ function declaringClass(type: unknown, member: string): unknown {
   return undefined;
 }
 
-/**
- * Reads the classes from the router `injector` resolves for `Router`, which is created if the
- * application has not used it yet.
- *
- * A router is never constructed just to be inspected: its constructor re-binds the navigation
- * services it finds, so a throwaway router at a level where a router is already in use would leave
- * that router unable to navigate.
- */
-export function recoverRouterInternals(injector: EnvironmentInjector): RouterInternals {
-  if (recovered) {
-    return recovered;
-  }
-  const source = injector.get(Router) as unknown as Loose;
+function read(router: Router): RouterInternals {
+  const source = router as unknown as Loose;
   const transitions: Loose | undefined = source['navigationTransitions'];
   const stateManager: Loose | undefined = source['stateManager'];
   const HistoryStateManager = declaringClass(
@@ -109,9 +105,40 @@ export function recoverRouterInternals(injector: EnvironmentInjector): RouterInt
         `(state manager, navigation transitions, config loader). This version of @nativescript/angular does not support it.`,
     );
   }
-  recovered = { StateManager, HistoryStateManager, NavigationTransitions, RouterConfigLoader };
-  return recovered;
+  return { StateManager, HistoryStateManager, NavigationTransitions, RouterConfigLoader };
 }
+
+/**
+ * Reads the classes from the router `injector` resolves for `Router`, which is created if the
+ * application has not used it yet. For applications whose root `Router` is a stock one.
+ *
+ * A router is never constructed just to be inspected here: its constructor re-binds the navigation
+ * services it finds, so a throwaway router at a level where a router is already in use would leave
+ * that router unable to navigate.
+ */
+export function recoverRouterInternals(injector: EnvironmentInjector): RouterInternals {
+  return (recovered ??= read(injector.get(Router)));
+}
+
+/**
+ * Reads the classes from a throwaway stock router. Only for applications whose root `Router` token
+ * is a stack's router: there, no stock router uses the root-level navigation services the throwaway
+ * one re-binds, and resolving `Router` to inspect it would recurse into creating the root stack.
+ */
+export function probeRouterInternals(injector: EnvironmentInjector): RouterInternals {
+  if (recovered) {
+    return recovered;
+  }
+  const scratch = createEnvironmentInjector([Router], injector);
+  try {
+    return (recovered = read(scratch.get(Router)));
+  } finally {
+    scratch.destroy();
+  }
+}
+
+/** Provided by applications that have to pick how the internals are obtained; see {@link probeRouterInternals}. */
+export const ROUTER_INTERNALS = new InjectionToken<RouterInternals>('NativeScript router internals');
 
 export function stateManagerOf(router: Router): StockStateManager {
   return (router as unknown as Loose)['stateManager'];

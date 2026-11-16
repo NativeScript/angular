@@ -29,7 +29,10 @@ export class StackRouter extends Router {
  * stack's entries.
  */
 export class StackLocationStrategy extends LocationStrategy {
-  constructor(private readonly currentUrl: () => string) {
+  constructor(
+    private readonly currentUrl: () => string,
+    private readonly goBack: () => void,
+  ) {
     super();
   }
 
@@ -62,7 +65,7 @@ export class StackLocationStrategy extends LocationStrategy {
   }
 
   back(): void {
-    // Going back is the stack's job and never reaches the stock router.
+    this.goBack();
   }
 
   onPopState(): void {

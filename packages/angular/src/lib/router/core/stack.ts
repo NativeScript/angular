@@ -13,6 +13,7 @@ import {
   NavigationEnd,
   NavigationError,
   NavigationStart,
+  PRIMARY_OUTLET,
   RedirectCommand,
   Router,
   RouteReuseStrategy,
@@ -25,13 +26,19 @@ import {
   CommittedNavigation,
   nextNavigationId,
   readDetachedSubtree,
-  recoverRouterInternals,
   stateManagerOf,
   StockStateManager,
 } from './internals';
 import { collectDeactivationChecks, runDeactivationChecks, samePage } from './leaving';
 import type { NavigationManager, StackOptions } from './manager';
-import { EntryStep, NativeOperation, StackEntry, StackNavigationExtras } from './model';
+import {
+  EntryStep,
+  NativeOperation,
+  StackEntry,
+  StackNavigationExtras,
+  StackOutletHost,
+  StackPresenter,
+} from './model';
 import { createStackStateManager, StackLocationStrategy, StackReuseStrategy, StackRouter } from './stack-router';
 
 /** A navigation whose state the router has taken on, between the commit and the end of activation. */
@@ -84,8 +91,12 @@ export class NavigationStack {
   private undoingStep: number | null = null;
   private undoRequested = false;
   private leaving: Leaving | null = null;
-  private lastCancel: NavigationCancel | null = null;
+  /** Entry the stack is putting back on top without the stock pipeline. */
+  private restoring: StackEntry | null = null;
   private operations: Promise<void> = Promise.resolve();
+  private presenter: StackPresenter | null = null;
+  private readonly presented: Promise<StackPresenter>;
+  private presentWith!: (presenter: StackPresenter) => void;
   /** Entry whose `canDeactivate` guards have been asked about a native pop that is starting. */
   private askedAboutNativePop: StackEntry | null = null;
   private disposed = false;
@@ -96,10 +107,26 @@ export class NavigationStack {
     private readonly options: StackOptions,
   ) {
     this.name = options.name ?? null;
-    const internals = recoverRouterInternals(manager.injector);
+    this.presented = new Promise<StackPresenter>((resolve) => {
+      this.presentWith = (presenter) => {
+        this.presenter = presenter;
+        resolve(presenter);
+      };
+    });
+    if (options.presenter) {
+      this.presentWith(options.presenter);
+    }
+    const internals = manager.internals;
     this.injector = createEnvironmentInjector(
       [
-        { provide: LocationStrategy, useFactory: () => new StackLocationStrategy(() => this.url) },
+        {
+          provide: LocationStrategy,
+          useFactory: () =>
+            new StackLocationStrategy(
+              () => this.url,
+              () => void this.back(),
+            ),
+        },
         Location,
         internals.RouterConfigLoader,
         internals.NavigationTransitions,
@@ -148,9 +175,34 @@ export class NavigationStack {
     return this.router.events;
   }
 
+  /**
+   * The entry whose page the outlet is being asked to create or show right now: the one a
+   * navigation is committing, the one the stack is returning to, or otherwise the top one.
+   */
+  get activating(): StackEntry | undefined {
+    if (this.restoring) {
+      return this.restoring;
+    }
+    return this.commit && this.commit.kind !== 'step' ? this.commit.entry : this.top;
+  }
+
   canGoBack(): boolean {
     const top = this.top;
     return this.history.length > 1 || (!!top && top.steps.length > 1);
+  }
+
+  /**
+   * Binds the outlet that shows this stack. Pages are created in it and native operations are
+   * handed to it, starting with the ones that were queued while there was no outlet.
+   */
+  attachOutlet(outlet: StackOutletHost): void {
+    this.contexts.onChildOutletCreated(PRIMARY_OUTLET, outlet);
+    const context = this.contexts.getContext(PRIMARY_OUTLET);
+    if (context?.route && !outlet.isActivated) {
+      // What a stock outlet does when it is created after its route has been activated.
+      outlet.activateWith(context.route, context.injector);
+    }
+    this.presentWith(outlet);
   }
 
   /** Resolves once every native operation queued so far has been performed. */
@@ -158,27 +210,8 @@ export class NavigationStack {
     return this.operations;
   }
 
-  async navigateByUrl(url: string | UrlTree, extras: StackNavigationExtras = {}): Promise<boolean> {
-    if (this.disposed) {
-      return false;
-    }
-    this.lastCancel = null;
-    const done = await this.router.navigateByUrl(url, extras);
-    const rejection = this.rejection();
-    if (
-      !done &&
-      this.options.required &&
-      this.history.length === 0 &&
-      rejection?.code === NavigationCancellationCode.GuardRejected &&
-      !this.router.currentNavigation()
-    ) {
-      const error = new Error(
-        `NativeScript router: the first navigation of a stack that cannot be empty ('${rejection.url}') was rejected by a guard without a redirect.`,
-      );
-      this.router.emitStackEvent(new NavigationError(rejection.id, rejection.url, error));
-      throw error;
-    }
-    return done;
+  navigateByUrl(url: string | UrlTree, extras: StackNavigationExtras = {}): Promise<boolean> {
+    return this.disposed ? Promise.resolve(false) : this.router.navigateByUrl(url, extras);
   }
 
   /**
@@ -288,11 +321,6 @@ export class NavigationStack {
     }
   }
 
-  /** The last cancellation the stock pipeline reported since the navigation in flight was requested. */
-  private rejection(): NavigationCancel | null {
-    return this.lastCancel;
-  }
-
   /** @internal */
   dispose(): void {
     if (this.disposed) {
@@ -327,9 +355,27 @@ export class NavigationStack {
     } else if (event instanceof NavigationError) {
       this.undoCommit();
     } else if (event instanceof NavigationCancel) {
-      this.lastCancel = event;
       this.undoCommit();
+      if (
+        this.options.required &&
+        this.history.length === 0 &&
+        event.code === NavigationCancellationCode.GuardRejected
+      ) {
+        // Deferred so that the error is reported after the cancellation it is about.
+        void Promise.resolve().then(() => this.reportEmpty(event));
+      }
     }
+  }
+
+  private reportEmpty(rejection: NavigationCancel): void {
+    if (this.disposed || this.history.length > 0 || this.router.currentNavigation()) {
+      return;
+    }
+    const error = new Error(
+      `NativeScript router: the first navigation of a stack that cannot be empty ('${rejection.url}') was rejected by a guard without a redirect.`,
+    );
+    console.error(error.message);
+    this.router.emitStackEvent(new NavigationError(rejection.id, rejection.url, error));
   }
 
   private onCommitted(navigation: CommittedNavigation): void {
@@ -399,13 +445,20 @@ export class NavigationStack {
 
   /**
    * Activation failed after the router had taken on the new state. The stock state manager has
-   * already gone back to the previous state; what it detached from the origin has to come back too.
+   * already gone back to the previous state; whatever the failed page got to create is destroyed
+   * and the origin is shown again.
    */
   private undoCommit(): void {
     const commit = this.commit;
     this.commit = null;
-    if (commit && commit.kind !== 'step' && commit.origin) {
-      this.reattach(commit.origin);
+    if (!commit || commit.kind === 'step') {
+      return;
+    }
+    for (const route of commit.step.state.root.children) {
+      this.deactivate(route, this.contexts);
+    }
+    if (commit.origin) {
+      this.show(commit.origin);
     }
   }
 
@@ -505,10 +558,10 @@ export class NavigationStack {
     this.history.push(...remaining);
 
     if (destination) {
-      this.reattach(destination);
       this.stateManager.routerState = destination.state;
       this.stateManager.currentUrlTree = destination.url;
       this.stateManager.rawUrlTree = destination.current.rawUrl;
+      this.show(destination);
     }
   }
 
@@ -526,6 +579,40 @@ export class NavigationStack {
       }
       context.attachRef = null;
       context.route = null;
+    }
+  }
+
+  /**
+   * Puts `entry`'s page back in the outlets: what was detached from it is re-attached, and whatever
+   * it has no live component for (it was covered before an outlet existed, or its components were
+   * destroyed by a navigation that then failed) is created again.
+   */
+  private show(entry: StackEntry): void {
+    this.restoring = entry;
+    try {
+      this.reattach(entry);
+      for (const route of entry.state.root.children) {
+        this.activate(route, this.contexts);
+      }
+    } finally {
+      this.restoring = null;
+    }
+  }
+
+  /** Mirrors what the stock activation code does for a route it has to create a component for. */
+  private activate(route: ActivatedRoute, parent: ChildrenOutletContexts): void {
+    let below = parent;
+    if (route.component) {
+      const context = parent.getOrCreateContext(route.outlet);
+      if (context.route !== route) {
+        context.attachRef = null;
+        context.route = route;
+        context.outlet?.activateWith(route, context.injector);
+      }
+      below = context.children;
+    }
+    for (const child of route.children) {
+      this.activate(child, below);
     }
   }
 
@@ -556,9 +643,12 @@ export class NavigationStack {
   }
 
   private enqueue(operation: NativeOperation): void {
-    const { presenter } = this.options;
     this.operations = this.operations
-      .then(() => presenter.perform(operation))
+      .then(() =>
+        this.presenter
+          ? this.presenter.perform(operation)
+          : this.presented.then((presenter) => presenter.perform(operation)),
+      )
       .catch((error) => {
         console.error(`NativeScript router: presenting a '${operation.kind}' on stack '${this.id}' failed.`, error);
       });

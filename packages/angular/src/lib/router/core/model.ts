@@ -1,5 +1,6 @@
 import type {
   ActivatedRouteSnapshot,
+  RouterOutletContract,
   DetachedRouteHandle,
   NavigationBehaviorOptions,
   RouterState,
@@ -82,7 +83,14 @@ export type NativeOperation =
  *
  * Operations of one stack are handed over strictly one at a time: the next one is not started
  * until the promise returned for the previous one has settled.
+ *
+ * An operation describes the state to reach, not a movement to perform. The native side can get
+ * there first (the user swipes back while a `pop` is still queued), so a presenter has to treat an
+ * operation whose result is already shown as done.
  */
 export interface StackPresenter {
   perform(operation: NativeOperation): void | Promise<void>;
 }
+
+/** What shows a stack: the outlet its pages are created in, which also drives the native side. */
+export type StackOutletHost = RouterOutletContract & StackPresenter;

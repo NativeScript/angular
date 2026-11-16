@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { inject, Injectable } from '@angular/core';
 import {
   ActivatedRoute,
@@ -79,7 +80,7 @@ describe('NavigationStack', () => {
 
       expect(urls()).toEqual(['/a']);
       expect(h.stack.url).toBe('/a');
-      expect(h.presenter.kinds).toEqual(['push']);
+      expect(h.host.kinds).toEqual(['push']);
       expect(log).toEqual(['activate:a', 'resolve:a']);
       expect(mainEvents()).toEqual([
         'NavigationStart',
@@ -115,7 +116,7 @@ describe('NavigationStack', () => {
       await h.stack.navigateByUrl('/item/2');
 
       expect(log).toEqual(['activate:item', 'resolve:item', 'activate:item', 'resolve:item']);
-      expect(h.presenter.kinds).toEqual(['push', 'push']);
+      expect(h.host.kinds).toEqual(['push', 'push']);
       const [first, second] = h.stack.entries;
       expect(first.state.root).not.toBe(second.state.root);
       expect(first.state.root.firstChild!.snapshot.params['id']).toBe('1');
@@ -131,7 +132,7 @@ describe('NavigationStack', () => {
       expect(h.events[h.events.length - 1]).toBeInstanceOf(NavigationSkipped);
       expect(urls()).toEqual(['/a']);
       expect(h.stack.top!.steps.length).toBe(1);
-      expect(h.presenter.kinds).toEqual(['push']);
+      expect(h.host.kinds).toEqual(['push']);
     });
 
     it('replaces the top entry for replaceUrl', async () => {
@@ -141,7 +142,7 @@ describe('NavigationStack', () => {
       await h.stack.navigateByUrl('/c', { replaceUrl: true });
 
       expect(urls()).toEqual(['/a', '/c']);
-      expect(h.presenter.kinds).toEqual(['push', 'push', 'replace']);
+      expect(h.host.kinds).toEqual(['push', 'push', 'replace']);
     });
 
     it('resets the stack for clearHistory', async () => {
@@ -152,7 +153,7 @@ describe('NavigationStack', () => {
       await h.stack.navigateByUrl('/c', { clearHistory: true });
 
       expect(urls()).toEqual(['/c']);
-      const reset = h.presenter.operations[2];
+      const reset = h.host.operations[2];
       expect(reset.kind).toBe('reset');
       expect(reset.kind === 'reset' && reset.removed).toEqual([b, a]);
     });
@@ -166,100 +167,199 @@ describe('NavigationStack', () => {
       await h.stack.navigateByUrl('/c');
 
       expect(urls()).toEqual(['/a', '/c']);
-      expect(h.presenter.kinds).toEqual(['push', 'push', 'replace']);
+      expect(h.host.kinds).toEqual(['push', 'push', 'replace']);
+    });
+  });
+
+  describe('with its outlet', () => {
+    it('shows the current entry in an outlet that appears after the first navigation', async () => {
+      h = createStackHarness(plain, { attach: false });
+      await h.stack.navigateByUrl('/a');
+      expect(h.host.kinds).toEqual([]);
+
+      h.stack.attachOutlet(h.host);
+      await h.stack.whenSettled();
+
+      expect(h.host.log).toEqual(['create:a']);
+      expect(h.host.pages.get(h.stack.top!)).toBe(h.host.current);
+      expect(h.host.kinds).toEqual(['push']);
+    });
+
+    it('creates the page of an entry that was covered before there was an outlet', async () => {
+      h = createStackHarness(plain, { attach: false });
+      await h.stack.navigateByUrl('/a');
+      await h.stack.navigateByUrl('/b');
+      h.stack.attachOutlet(h.host);
+      await h.stack.whenSettled();
+      h.host.log.length = 0;
+
+      await expect(h.stack.back()).resolves.toBe(true);
+
+      expect(h.host.log).toEqual(['destroy:b', 'create:a']);
+      expect(h.host.pages.get(h.stack.top!)).toBe(h.host.current);
+    });
+
+    it('tells the outlet which entry a page is created for', async () => {
+      h = createStackHarness(plain);
+      await h.stack.navigateByUrl('/a');
+      await h.stack.navigateByUrl('/b');
+
+      const [a, b] = h.stack.entries;
+      expect(h.host.pages.get(a)!.label).toBe('a');
+      expect(h.host.pages.get(b)!.label).toBe('b');
+    });
+
+    it('destroys a page that failed after it was created and puts the previous one back', async () => {
+      h = createStackHarness(plain);
+      await h.stack.navigateByUrl('/a');
+      const a = h.host.current;
+      h.host.failNextActivation = 'after-create';
+
+      await expect(h.stack.navigateByUrl('/b')).rejects.toThrow('activation failed');
+
+      expect(h.host.log).toEqual(['create:a', 'detach:a', 'create:b', 'destroy:b', 'attach:a']);
+      expect(h.host.current).toBe(a);
+      expect(urls()).toEqual(['/a']);
+      expect(h.host.kinds).toEqual(['push']);
+    });
+
+    it('recreates the page a failed replace had already destroyed', async () => {
+      h = createStackHarness(plain);
+      await h.stack.navigateByUrl('/a');
+      h.host.failNextActivation = 'before-create';
+
+      await expect(h.stack.navigateByUrl('/b', { replaceUrl: true })).rejects.toThrow('activation failed');
+
+      expect(urls()).toEqual(['/a']);
+      expect(h.stack.router.url).toBe('/a');
+      expect(h.host.current!.label).toBe('a');
+      expect(h.host.current!.destroyed).toBe(false);
+    });
+
+    it('does not pop twice when the user goes back natively while a pop is still queued', async () => {
+      h = createStackHarness(plain);
+      await h.stack.navigateByUrl('/a');
+      await h.stack.navigateByUrl('/b');
+      await h.stack.whenSettled();
+      h.host.manual = true;
+      await h.stack.navigateByUrl('/c');
+      await flush();
+      const c = h.stack.top!;
+
+      await expect(h.stack.back()).resolves.toBe(true);
+      h.host.native.pop();
+      h.stack.nativeRemoved([c]);
+      h.host.release();
+      await h.stack.whenSettled();
+
+      expect(urls()).toEqual(['/a', '/b']);
+      expect(h.host.native).toEqual([...h.stack.entries]);
+      expect(h.host.kinds).toEqual(['push', 'push', 'push']);
+      expect(h.host.skipped.map((operation) => operation.kind)).toEqual(['pop']);
+    });
+
+    it('goes back when the stack is asked through Location', async () => {
+      h = createStackHarness(plain);
+      await h.stack.navigateByUrl('/a');
+      await h.stack.navigateByUrl('/b');
+
+      h.stack.injector.get(Location).back();
+      await flush();
+
+      expect(urls()).toEqual(['/a']);
     });
   });
 
   describe('keeping pages alive', () => {
     it('detaches the page that is covered and creates the new one', async () => {
-      h = createStackHarness(plain, { outlet: true });
+      h = createStackHarness(plain);
 
       await h.stack.navigateByUrl('/a');
-      const a = h.outlet.current;
+      const a = h.host.current;
       await h.stack.navigateByUrl('/b');
 
-      expect(h.outlet.log).toEqual(['create:a', 'detach:a', 'create:b']);
+      expect(h.host.log).toEqual(['create:a', 'detach:a', 'create:b']);
       expect(a!.destroyed).toBe(false);
-      expect(h.outlet.current!.label).toBe('b');
+      expect(h.host.current!.label).toBe('b');
     });
 
     it('destroys the page that is left and re-attaches the one underneath when going back', async () => {
-      h = createStackHarness(plain, { outlet: true });
+      h = createStackHarness(plain);
       await h.stack.navigateByUrl('/a');
-      const a = h.outlet.current;
+      const a = h.host.current;
       const aState = h.stack.router.routerState;
       await h.stack.navigateByUrl('/b');
-      const b = h.outlet.current;
-      h.outlet.log.length = 0;
+      const b = h.host.current;
+      h.host.log.length = 0;
       h.events.length = 0;
 
       await expect(h.stack.back()).resolves.toBe(true);
 
-      expect(h.outlet.log).toEqual(['destroy:b', 'attach:a']);
+      expect(h.host.log).toEqual(['destroy:b', 'attach:a']);
       expect(b!.destroyed).toBe(true);
-      expect(h.outlet.current).toBe(a);
+      expect(h.host.current).toBe(a);
       expect(h.stack.router.url).toBe('/a');
       expect(h.stack.router.routerState).toBe(aState);
-      expect(h.outlet.activatedRoute).toBe(aState.root.firstChild);
+      expect(h.host.activatedRoute).toBe(aState.root.firstChild);
       expect(h.eventNames()).toEqual(['NavigationStart', 'NavigationEnd']);
     });
 
     it('navigates forward again from an entry that was returned to', async () => {
-      h = createStackHarness(plain, { outlet: true });
+      h = createStackHarness(plain);
       await h.stack.navigateByUrl('/a');
-      const a = h.outlet.current;
+      const a = h.host.current;
       await h.stack.navigateByUrl('/b');
       await h.stack.back();
-      h.outlet.log.length = 0;
+      h.host.log.length = 0;
 
       await expect(h.stack.navigateByUrl('/c')).resolves.toBe(true);
 
       expect(urls()).toEqual(['/a', '/c']);
-      expect(h.outlet.log).toEqual(['detach:a', 'create:c']);
+      expect(h.host.log).toEqual(['detach:a', 'create:c']);
       expect(a!.destroyed).toBe(false);
-      expect(h.presenter.kinds).toEqual(['push', 'push', 'pop', 'push']);
+      expect(h.host.kinds).toEqual(['push', 'push', 'pop', 'push']);
     });
 
     it('destroys the pages a replace or a reset removes', async () => {
-      h = createStackHarness(plain, { outlet: true });
+      h = createStackHarness(plain);
       await h.stack.navigateByUrl('/a');
-      const a = h.outlet.current;
+      const a = h.host.current;
       await h.stack.navigateByUrl('/b');
-      const b = h.outlet.current;
+      const b = h.host.current;
 
       await h.stack.navigateByUrl('/c', { clearHistory: true });
 
       expect(a!.destroyed).toBe(true);
       expect(b!.destroyed).toBe(true);
-      expect(h.outlet.current!.label).toBe('c');
+      expect(h.host.current!.label).toBe('c');
     });
 
     it('follows a native removal: the removed page is destroyed, the one underneath re-attached', async () => {
-      h = createStackHarness(plain, { outlet: true });
+      h = createStackHarness(plain);
       await h.stack.navigateByUrl('/a');
-      const a = h.outlet.current;
+      const a = h.host.current;
       await h.stack.navigateByUrl('/b');
-      h.outlet.log.length = 0;
+      h.host.log.length = 0;
 
-      h.presenter.forcedBack(h.stack);
+      h.host.forcedBack();
 
-      expect(h.outlet.log).toEqual(['destroy:b', 'attach:a']);
-      expect(h.outlet.current).toBe(a);
+      expect(h.host.log).toEqual(['destroy:b', 'attach:a']);
+      expect(h.host.current).toBe(a);
       expect(h.stack.router.url).toBe('/a');
     });
 
     it('puts the previous page back when the new one fails to activate', async () => {
-      h = createStackHarness(plain, { outlet: true });
+      h = createStackHarness(plain);
       await h.stack.navigateByUrl('/a');
-      const a = h.outlet.current;
-      h.outlet.failNextActivation = true;
+      const a = h.host.current;
+      h.host.failNextActivation = 'before-create';
 
       await expect(h.stack.navigateByUrl('/b')).rejects.toThrow('activation failed');
 
       expect(urls()).toEqual(['/a']);
-      expect(h.presenter.kinds).toEqual(['push']);
+      expect(h.host.kinds).toEqual(['push']);
       expect(h.stack.router.url).toBe('/a');
-      expect(h.outlet.current).toBe(a);
+      expect(h.host.current).toBe(a);
       expect(a!.destroyed).toBe(false);
       expect(h.events[h.events.length - 1]).toBeInstanceOf(NavigationError);
     });
@@ -279,9 +379,9 @@ describe('NavigationStack', () => {
     ];
 
     it('add a step to the entry without a native operation', async () => {
-      h = createStackHarness(nested, { outlet: true });
+      h = createStackHarness(nested);
       await h.stack.navigateByUrl('/home/one');
-      const home = h.outlet.current;
+      const home = h.host.current;
       const homeRoute = h.stack.router.routerState.root.firstChild;
 
       await expect(h.stack.navigateByUrl('/home/two')).resolves.toBe(true);
@@ -289,13 +389,13 @@ describe('NavigationStack', () => {
       expect(h.stack.entries.length).toBe(1);
       expect(h.stack.top!.steps.length).toBe(2);
       expect(h.stack.url).toBe('/home/two');
-      expect(h.presenter.kinds).toEqual(['push']);
-      expect(h.outlet.current).toBe(home);
+      expect(h.host.kinds).toEqual(['push']);
+      expect(h.host.current).toBe(home);
       expect(h.stack.router.routerState.root.firstChild).toBe(homeRoute);
     });
 
     it('are undone one at a time by back()', async () => {
-      h = createStackHarness(nested, { outlet: true });
+      h = createStackHarness(nested);
       await h.stack.navigateByUrl('/home/one');
       await h.stack.navigateByUrl('/home/two');
 
@@ -305,11 +405,11 @@ describe('NavigationStack', () => {
       expect(h.stack.url).toBe('/home/one');
       expect(h.stack.top!.steps.length).toBe(1);
       expect(h.stack.canGoBack()).toBe(false);
-      expect(h.presenter.kinds).toEqual(['push']);
+      expect(h.host.kinds).toEqual(['push']);
     });
 
     it('do not add a step for a reload of the URL already shown', async () => {
-      h = createStackHarness(nested, { outlet: true });
+      h = createStackHarness(nested);
       await h.stack.navigateByUrl('/other');
       await h.stack.navigateByUrl('/home/one');
 
@@ -321,21 +421,21 @@ describe('NavigationStack', () => {
     });
 
     it('become a new page when the navigation clears the history', async () => {
-      h = createStackHarness(nested, { outlet: true });
+      h = createStackHarness(nested);
       await h.stack.navigateByUrl('/other');
       await h.stack.navigateByUrl('/home/one');
-      const home = h.outlet.current;
+      const home = h.host.current;
 
       await expect(h.stack.navigateByUrl('/home/two', { clearHistory: true })).resolves.toBe(true);
 
       expect(urls()).toEqual(['/home/two']);
-      expect(h.presenter.kinds).toEqual(['push', 'push', 'reset']);
+      expect(h.host.kinds).toEqual(['push', 'push', 'reset']);
       expect(home!.destroyed).toBe(true);
-      expect(h.outlet.current).not.toBe(home);
+      expect(h.host.current).not.toBe(home);
     });
 
     it('are removed together with the page', async () => {
-      h = createStackHarness(nested, { outlet: true });
+      h = createStackHarness(nested);
       await h.stack.navigateByUrl('/other');
       await h.stack.navigateByUrl('/home/one');
       await h.stack.navigateByUrl('/home/two');
@@ -344,7 +444,7 @@ describe('NavigationStack', () => {
 
       expect(urls()).toEqual(['/other']);
       expect(h.stack.url).toBe('/other');
-      expect(h.outlet.current!.label).toBe('other');
+      expect(h.host.current!.label).toBe('other');
     });
   });
 
@@ -363,11 +463,11 @@ describe('NavigationStack', () => {
     });
 
     it('destroys every page it holds when it is disposed', async () => {
-      h = createStackHarness(plain, { outlet: true });
+      h = createStackHarness(plain);
       await h.stack.navigateByUrl('/a');
-      const a = h.outlet.current;
+      const a = h.host.current;
       await h.stack.navigateByUrl('/b');
-      const b = h.outlet.current;
+      const b = h.host.current;
 
       h.manager.destroyStack(h.stack);
 
@@ -393,7 +493,7 @@ describe('NavigationStack', () => {
       expect(log).toEqual([]);
       expect(urls()).toEqual(['/a']);
       expect(h.stack.top).toBe(destination);
-      expect(h.presenter.kinds).toEqual(['push', 'push', 'pop']);
+      expect(h.host.kinds).toEqual(['push', 'push', 'pop']);
       expect(h.eventNames()).toEqual(['NavigationStart', 'NavigationEnd']);
       const start = h.events[0] as NavigationStart;
       expect(start.navigationTrigger).toBe('popstate');
@@ -443,7 +543,7 @@ describe('NavigationStack', () => {
       await h.stack.navigateByUrl('/b');
 
       await expect(h.stack.back()).resolves.toBe(false);
-      expect(h.presenter.userBack(h.stack)).toBe(false);
+      expect(h.host.userBack()).toBe(false);
       expect(urls()).toEqual(['/a', '/b']);
     });
 
@@ -471,16 +571,13 @@ describe('NavigationStack', () => {
 
     it('passes the component of the page to its canDeactivate guard', async () => {
       const guard = jest.fn(() => true);
-      h = createStackHarness(
-        [
-          { path: 'a', component: PageA },
-          { path: 'b', component: PageB, canDeactivate: [guard] },
-        ],
-        { outlet: true },
-      );
+      h = createStackHarness([
+        { path: 'a', component: PageA },
+        { path: 'b', component: PageB, canDeactivate: [guard] },
+      ]);
       await h.stack.navigateByUrl('/a');
       await h.stack.navigateByUrl('/b');
-      const component = h.outlet.component;
+      const component = h.host.component;
 
       await h.stack.back();
 
@@ -491,37 +588,31 @@ describe('NavigationStack', () => {
 
   describe('canDeactivate on a forward navigation', () => {
     it('prevents the navigation', async () => {
-      h = createStackHarness(
-        [
-          { path: 'a', component: PageA, canDeactivate: [() => false] },
-          { path: 'b', component: PageB },
-        ],
-        { outlet: true },
-      );
+      h = createStackHarness([
+        { path: 'a', component: PageA, canDeactivate: [() => false] },
+        { path: 'b', component: PageB },
+      ]);
       await h.stack.navigateByUrl('/a');
 
       await expect(h.stack.navigateByUrl('/b')).resolves.toBe(false);
 
       expect(urls()).toEqual(['/a']);
-      expect(h.presenter.kinds).toEqual(['push']);
+      expect(h.host.kinds).toEqual(['push']);
       expect(lastCancel()?.code).toBe(NavigationCancellationCode.GuardRejected);
     });
 
     it('does not ask a route the destination shares with the entry being left', async () => {
       const guard = jest.fn(() => false);
-      h = createStackHarness(
-        [
-          {
-            path: 'list',
-            canDeactivate: [guard],
-            children: [
-              { path: '', component: PageA },
-              { path: ':id', component: PageB },
-            ],
-          },
-        ],
-        { outlet: true },
-      );
+      h = createStackHarness([
+        {
+          path: 'list',
+          canDeactivate: [guard],
+          children: [
+            { path: '', component: PageA },
+            { path: ':id', component: PageB },
+          ],
+        },
+      ]);
       await h.stack.navigateByUrl('/list');
 
       await expect(h.stack.navigateByUrl('/list/5')).resolves.toBe(true);
@@ -541,69 +632,60 @@ describe('NavigationStack', () => {
       log = [];
       h.events.length = 0;
 
-      h.presenter.forcedBack(h.stack);
+      h.host.forcedBack();
 
       expect(urls()).toEqual(['/a']);
       expect(h.stack.url).toBe('/a');
       expect(log).toEqual([]);
       expect(h.eventNames()).toEqual(['NavigationStart', 'NavigationEnd']);
       expect((h.events[0] as NavigationStart).navigationTrigger).toBe('popstate');
-      expect(h.presenter.kinds).toEqual(['push', 'push']);
+      expect(h.host.kinds).toEqual(['push', 'push']);
     });
 
     it('is refused at its start by a synchronous canDeactivate guard', async () => {
       let allow = false;
-      h = createStackHarness(
-        [
-          { path: 'a', component: PageA },
-          { path: 'b', component: PageB, canDeactivate: [() => allow] },
-        ],
-        { outlet: true },
-      );
+      h = createStackHarness([
+        { path: 'a', component: PageA },
+        { path: 'b', component: PageB, canDeactivate: [() => allow] },
+      ]);
       await h.stack.navigateByUrl('/a');
       await h.stack.navigateByUrl('/b');
 
-      expect(h.presenter.userBack(h.stack)).toBe(false);
+      expect(h.host.userBack()).toBe(false);
       expect(urls()).toEqual(['/a', '/b']);
 
       allow = true;
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-      expect(h.presenter.userBack(h.stack)).toBe(true);
+      expect(h.host.userBack()).toBe(true);
       expect(urls()).toEqual(['/a']);
       expect(warn).not.toHaveBeenCalled();
     });
 
     it('ignores a canDeactivate guard that does not answer synchronously, with a warning', async () => {
-      h = createStackHarness(
-        [
-          { path: 'a', component: PageA },
-          { path: 'b', component: PageB, canDeactivate: [() => Promise.resolve(false)] },
-        ],
-        { outlet: true },
-      );
+      h = createStackHarness([
+        { path: 'a', component: PageA },
+        { path: 'b', component: PageB, canDeactivate: [() => Promise.resolve(false)] },
+      ]);
       await h.stack.navigateByUrl('/a');
       await h.stack.navigateByUrl('/b');
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-      expect(h.presenter.userBack(h.stack)).toBe(true);
+      expect(h.host.userBack()).toBe(true);
 
       expect(urls()).toEqual(['/a']);
       expect(warn).toHaveBeenCalledTimes(1);
     });
 
     it('warns when a guarded entry is removed without having been asked', async () => {
-      h = createStackHarness(
-        [
-          { path: 'a', component: PageA },
-          { path: 'b', component: PageB, canDeactivate: [() => false] },
-        ],
-        { outlet: true },
-      );
+      h = createStackHarness([
+        { path: 'a', component: PageA },
+        { path: 'b', component: PageB, canDeactivate: [() => false] },
+      ]);
       await h.stack.navigateByUrl('/a');
       await h.stack.navigateByUrl('/b');
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-      h.presenter.forcedBack(h.stack);
+      h.host.forcedBack();
 
       expect(urls()).toEqual(['/a']);
       expect(warn).toHaveBeenCalledTimes(1);
@@ -620,12 +702,12 @@ describe('NavigationStack', () => {
 
       const pending = h.stack.navigateByUrl('/slow');
       await flush();
-      h.presenter.forcedBack(h.stack);
+      h.host.forcedBack();
 
       await expect(pending).resolves.toBe(false);
       expect(urls()).toEqual(['/a']);
       expect(h.stack.url).toBe('/a');
-      expect(h.presenter.kinds).toEqual(['push', 'push']);
+      expect(h.host.kinds).toEqual(['push', 'push']);
       expect(lastCancel()?.code).toBe(NavigationCancellationCode.Aborted);
     });
 
@@ -659,7 +741,7 @@ describe('NavigationStack', () => {
 
     it('do not hold back navigations of another stack', async () => {
       h = createStackHarness(slow);
-      const other = h.manager.createStack({ routes: plain, presenter: h.presenter });
+      const other = h.manager.createStack({ routes: plain });
       await h.stack.navigateByUrl('/a');
 
       const pending = h.stack.navigateByUrl('/slow');
@@ -675,20 +757,20 @@ describe('NavigationStack', () => {
 
     it('commit without waiting for native, and native operations run one at a time', async () => {
       h = createStackHarness(plain);
-      h.presenter.manual = true;
+      h.host.manual = true;
 
       await h.stack.navigateByUrl('/a');
       await h.stack.navigateByUrl('/b');
       await flush();
 
       expect(urls()).toEqual(['/a', '/b']);
-      expect(h.presenter.kinds).toEqual(['push']);
+      expect(h.host.kinds).toEqual(['push']);
 
-      h.presenter.release();
+      h.host.release();
       await flush();
-      expect(h.presenter.kinds).toEqual(['push', 'push']);
+      expect(h.host.kinds).toEqual(['push', 'push']);
 
-      h.presenter.release();
+      h.host.release();
       await h.stack.whenSettled();
     });
   });
@@ -705,7 +787,7 @@ describe('NavigationStack', () => {
       await expect(h.stack.navigateByUrl('/private')).resolves.toBe(true);
 
       expect(urls()).toEqual(['/login']);
-      expect(h.presenter.kinds).toEqual(['push']);
+      expect(h.host.kinds).toEqual(['push']);
     });
 
     it('let a guard navigate somewhere else itself', async () => {
@@ -738,13 +820,16 @@ describe('NavigationStack', () => {
       expect(lastCancel()?.code).toBe(NavigationCancellationCode.GuardRejected);
     });
 
-    it('fail the first navigation of a stack that cannot be empty', async () => {
+    it('report the first navigation of a stack that cannot be empty as an error', async () => {
       h = createStackHarness([{ path: 'private', component: PageA, canActivate: [() => false] }], { required: true });
+      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-      await expect(h.stack.navigateByUrl('/private')).rejects.toThrow(/cannot be empty/);
+      await expect(h.stack.router.navigateByUrl('/private')).resolves.toBe(false);
+      await flush();
 
       expect(urls()).toEqual([]);
-      expect(h.events[h.events.length - 1]).toBeInstanceOf(NavigationError);
+      expect(h.eventNames().slice(-2)).toEqual(['NavigationCancel', 'NavigationError']);
+      expect(error).toHaveBeenCalledTimes(1);
     });
   });
 });
