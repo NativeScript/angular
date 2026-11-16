@@ -219,7 +219,7 @@ request → recognize → guards → resolve → COMMIT → activation → nativ
 
 Some changes start in native: an interactive back gesture, the system back button, a sheet dragged down, a tab tapped, a window closed by the OS. These reach the manager as **facts**, not requests. The manager reconciles: it reads what the native stack now contains, drops the entries that are gone, destroys them, and emits `NavigationStart`/`NavigationEnd` with `navigationTrigger: 'popstate'` so listeners written for the web still see a back navigation. A fact cannot be cancelled and is applied synchronously: no guard, resolver or other asynchronous step sits between native moving and the router catching up.
 
-**Invariant:** after any event has been processed, router state and the native stack agree.
+**Invariant [decided]:** the router is never out of sync with native navigation. After any native event has been processed, the stack's entries are exactly the pages the frame holds, in order; anything else (components, router state, stacks embedded in removed pages) has been dropped to match. This holds however far native went: one page back, several at once, a history cleared by other code. An entry owns the stacks embedded in its page, so removing the entry by any path removes them.
 
 ## 7. Guards, resolvers and back
 
