@@ -524,6 +524,21 @@ describe('NavigationStack', () => {
       expect(end.id).toBeGreaterThan(h.stack.entries[0].current.navigationId);
     });
 
+    it('is reflected by isActive, which link directives rely on', async () => {
+      h = createStackHarness(plain);
+      await h.stack.navigateByUrl('/a');
+      await h.stack.navigateByUrl('/b');
+      expect(h.stack.router.isActive('/b', true)).toBe(true);
+
+      await h.stack.back();
+      expect(h.stack.router.isActive('/a', true)).toBe(true);
+      expect(h.stack.router.isActive('/b', true)).toBe(false);
+
+      await h.stack.navigateByUrl('/c');
+      expect(h.stack.router.isActive('/c', true)).toBe(true);
+      expect(h.stack.router.isActive('/a', true)).toBe(false);
+    });
+
     it('does nothing on a stack with a single entry', async () => {
       h = createStackHarness(plain);
       await h.stack.navigateByUrl('/a');

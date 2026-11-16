@@ -1,3 +1,4 @@
+import type { NavigationStack } from './stack';
 import type {
   ActivatedRouteSnapshot,
   RouterOutletContract,
@@ -39,6 +40,19 @@ export class StackEntry {
   readonly steps: EntryStep[];
   /** @internal */
   readonly detached: DetachedRoute[] = [];
+  /**
+   * The stacks shown inside this entry's page (tabs, nested frames). The entry owns them: they are
+   * destroyed when it leaves its stack, by whatever path.
+   *
+   * @internal
+   */
+  readonly embedded: NavigationStack[] = [];
+  /**
+   * The embedded stack the user is looking at, when the page shows several.
+   *
+   * @internal
+   */
+  selected: NavigationStack | null = null;
 
   constructor(
     readonly id: number,

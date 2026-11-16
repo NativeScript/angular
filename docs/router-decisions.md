@@ -124,14 +124,41 @@ Newest entries are at the bottom of each section.
 - **Where:** `core/manager.ts`, `routesFor`; `core/provide.ts`, `provideRouteSet`.
 - **Consequence to know:** routes declared with `outlet: 'x'` in the root config are still seen by the root stack's own router as named-outlet routes. Nothing renders them there.
 
-### D26. "The active stack" is the one that navigated or got an outlet most recently
+### D26. Layers, the active stack, and selection
 
-> **Superseded by your 2026-11-16 decision** (design §3, "Layers and the active stack"): the active stack must be found by position, because navigating a background stack or tab must not make it active. This entry describes what the code does until that change lands.
+- **What (yours, design §3):** layers are ordered and the active stack is found by position.
+- **What I chose within that:**
+  - a stack created without a hosting entry is a layer and goes on top of the others; `bringToFront` and `sendToBack` are the only things that reorder;
+  - when a page shows several embedded stacks and none was selected with `manager.select`, the one created first counts as selected;
+  - `manager.find(name)` returns the stack of that name that navigated or got an outlet most recently, on screen or not (your Q2 answer), for code that has to reach a stack it is not inside of, such as scenario C8.
+- **Where:** `core/manager.ts` (`layers`, `active`, `select`, `bringToFront`, `sendToBack`, `find`).
+- **Not wired yet:** nothing calls `select` or the reordering methods. Tab views and root-layout overlays have to; until then tabs behave as "first one is selected".
 
-- **What:** `NavigationManager.active` is that stack; when it is destroyed, the one before it becomes active again.
-- **Why:** a `back()` that names no stack (the root-level `RouterExtensions.back()`, as in legacy) needs a target. You said applications and plugins should set the active tree themselves (Q9); this is only the default until that API exists.
-- **Where:** `core/manager.ts`, `active` and `activated`.
-- **To reverse:** replace the bookkeeping with an explicit `setActive` driven by tab views and presenters.
+### D36. A back that names no stack bubbles
+
+- **What:** `manager.back()` starts at the active stack and, if it has nothing to undo, goes to the stack hosting it, and so on. A stack's own `back()` does not bubble.
+- **Why:** design §7.5. Bubbling out of a tab pops the page that hosts the tabs, which destroys them; code that holds a specific stack should not trigger that by accident.
+- **Where:** `core/manager.ts`, `back`. `RouterExtensions.back()` without `relativeTo`, outside a page, uses it.
+- **Not done:** the rest of §7.5 (a modal's root closing the modal; leaving the app from the window's root).
+
+### D37. An entry owns the stacks embedded in its page
+
+- **What:** when an entry leaves its stack by any path (back, replace, reset, native removal of one or several pages, the stack being destroyed), the stacks embedded in its page are destroyed by the core itself.
+- **Why:** your rule that the router must never be out of sync with native. It no longer depends on Angular getting around to destroying the page's components.
+- **Where:** `core/stack.ts`, `discard`.
+
+### D38. How an outlet knows whether its stack is embedded or a layer
+
+- **What:** an outlet inside a page creates a stack embedded in that page's entry. If a dialog sits between the outlet and that page, the stack is the dialog's own layer instead. The outlet tells by comparing the dialog it can inject (`NativeDialogRef` or legacy's `ModalDialogParams`) with the one its hosting stack was created under.
+- **Why:** a dialog opened from a page still sees that page's injector, so "is there a hosting page" alone would make every modal look like a tab.
+- **Where:** `page-stack-outlet.ts`, `ngOnInit` (`presentedBy`).
+- **Consequence to know:** an overlay shown by other means (a root layout) from inside a page is classified as embedded in that page. It needs an explicit input, which does not exist yet.
+
+### D39. `isActive` follows the stack when it goes back
+
+- **What:** the stack's router overrides the public `lastSuccessfulNavigation` signal so that it reflects navigations the stack performed itself.
+- **Why:** upstream's `isActive`, and with it `routerLinkActive`, reads the current URL from there. Without it a link stayed inactive after going back to its page.
+- **Where:** `core/stack-router.ts`.
 
 ### D27. An outlet can detach from a stack that lives on
 
@@ -249,7 +276,6 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 
 ## Known gaps
 
-- **`routerLinkActive`/`router.isActive` are stale after going back.** Upstream reads the router's last successful navigation, which the stack's own back does not update. Seen on a device: after `/home` → `/other` → back, the `/home` link is not marked active again.
 - **Going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck (iOS).** `@nativescript/core`'s page controller skips finishing the transition while it presents another controller. A forward push under a modal completes once the modal closes.
 - **A push on the root while a modal covers it waits out the ten-second watchdog** before the queue moves on, because the frame is loaded but the transition does not finish until the modal is gone. Open question: should "covered by a modal" count as not on screen (D34)?
 - **`Frame.topmost()` can be a hidden frame.** `@nativescript/core` moves a frame to the top of its frame stack when it is navigated, even while unloaded, so after navigating a covered child stack (C8) the "topmost" frame is that hidden one. This affects Android's own back handling and anything that falls back to `Frame.topmost()`, including the dialog services.

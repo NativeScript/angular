@@ -16,7 +16,7 @@ import { NavigationStack } from './core/stack';
  *
  * Navigations go to the stack `relativeTo` belongs to, else to the bound stack (inside a page: the
  * stack of that page), else to the root stack. Going back applies to the stack of `relativeTo`,
- * else to the bound stack, else to the stack that navigated most recently.
+ * else to the bound stack, else to the active stack and the stacks hosting it.
  *
  * @experimental
  */
@@ -39,7 +39,9 @@ export class StackRouterExtensions extends RouterExtensions {
   }
 
   override back(options?: BackNavigationOptions): Promise<boolean> {
-    return this.stackFor(options).back();
+    // Without a stack to aim at, this is a back that names no stack: it starts at the active one and
+    // bubbles to the stacks hosting it.
+    return options?.relativeTo || this.bound ? this.stackFor(options).back() : this.manager.back();
   }
 
   override canGoBack(options?: BackNavigationOptions): boolean {

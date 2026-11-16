@@ -77,6 +77,10 @@ class Leaving {
  */
 export class NavigationStack {
   readonly name: string | null;
+  /** The entry whose page this stack is shown in, or `null` for the root of a layer. */
+  readonly host: StackEntry | null;
+  /** The stack {@link host} belongs to. */
+  readonly parent: NavigationStack | null;
   readonly injector: EnvironmentInjector;
   readonly router: StackRouter;
 
@@ -107,6 +111,9 @@ export class NavigationStack {
     private readonly options: StackOptions,
   ) {
     this.name = options.name ?? null;
+    this.host = options.host ?? null;
+    this.parent = this.host ? (manager.stackOfEntry(this.host) ?? null) : null;
+    this.host?.embedded.push(this);
     if (options.presenter) {
       this.presentWith(options.presenter);
     }
@@ -355,9 +362,18 @@ export class NavigationStack {
       }
     }
     for (const entry of this.history) {
-      this.destroyDetached(entry);
+      this.discard(entry);
     }
     this.history.length = 0;
+    if (this.host) {
+      const index = this.host.embedded.indexOf(this);
+      if (index >= 0) {
+        this.host.embedded.splice(index, 1);
+      }
+      if (this.host.selected === this) {
+        this.host.selected = null;
+      }
+    }
     this.injector.destroy();
   }
 
@@ -371,6 +387,7 @@ export class NavigationStack {
       const extras: StackNavigationExtras | undefined = this.router.currentNavigation()?.extras;
       this.inPlace = !!top && !extras?.clearHistory && samePage(event.state, top.snapshot);
     } else if (event instanceof NavigationEnd) {
+      this.router.forgetReturn();
       this.finish();
       this.manager.activated(this);
     } else if (event instanceof NavigationError) {
@@ -457,7 +474,7 @@ export class NavigationStack {
     }
     const removed = commit.kind === 'reset' ? [...this.history].reverse() : this.history.slice(-1);
     for (const gone of removed) {
-      this.destroyDetached(gone);
+      this.discard(gone);
     }
     this.history.length -= removed.length;
     this.history.push(entry);
@@ -532,6 +549,7 @@ export class NavigationStack {
 
     this.restore([removed], destination);
     this.enqueue({ kind: 'pop', removed: [removed], to: destination });
+    this.router.recordReturn(id, destination.url);
     this.router.emitStackEvent(new NavigationEnd(id, url, url));
     return true;
   }
@@ -547,6 +565,7 @@ export class NavigationStack {
     this.router.emitStackEvent(
       new NavigationStart(id, url, 'popstate', { navigationId: destination.current.navigationId }),
     );
+    this.router.recordReturn(id, destination.url);
     this.router.emitStackEvent(new NavigationEnd(id, url, url));
   }
 
@@ -567,11 +586,9 @@ export class NavigationStack {
       for (const route of live.state.root.children) {
         this.deactivate(route, this.contexts);
       }
-    } else {
-      this.destroyDetached(live);
     }
-    for (const entry of covered) {
-      this.destroyDetached(entry);
+    for (const entry of removed) {
+      this.discard(entry);
     }
     const gone = new Set(removed);
     const remaining = this.history.filter((entry) => !gone.has(entry));
@@ -657,7 +674,12 @@ export class NavigationStack {
     }
   }
 
-  private destroyDetached(entry: StackEntry): void {
+  /** Lets go of everything an entry that has left the stack still holds: stacks embedded in its page, and components kept alive for it. */
+  private discard(entry: StackEntry): void {
+    for (const stack of entry.embedded.splice(0)) {
+      this.manager.destroyStack(stack);
+    }
+    entry.selected = null;
     for (const { handle } of entry.detached.splice(0)) {
       destroyDetachedRouteHandle(handle);
     }

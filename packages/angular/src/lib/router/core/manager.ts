@@ -2,7 +2,7 @@ import { EnvironmentInjector } from '@angular/core';
 import { ActivatedRoute, Event, Routes, ROUTES, UrlSerializer } from '@angular/router';
 import { Observable, Subject, Subscription } from 'rxjs';
 import { recoverRouterInternals, ROUTE_SETS, ROUTER_INTERNALS, RouterInternals } from './internals';
-import { StackPresenter } from './model';
+import { StackEntry, StackPresenter } from './model';
 import { NavigationStack } from './stack';
 
 export interface StackOptions {
@@ -16,6 +16,12 @@ export interface StackOptions {
    * is rejected without a redirect is then reported as a navigation error.
    */
   required?: boolean;
+  /**
+   * The entry whose page shows this stack (a tab, a nested frame). The stack is then embedded: it
+   * is reachable only while that entry is on top, and it is destroyed with it. Without a host the
+   * stack is the root of a layer of its own (the window's content, a modal, an overlay).
+   */
+  host?: StackEntry;
 }
 
 /** Owns every stack of the application. */
@@ -32,6 +38,8 @@ export class NavigationManager {
   private readonly registered = new Map<NavigationStack, Subscription>();
   /** Stacks in the order they last navigated or got an outlet, most recent last. */
   private readonly activity: NavigationStack[] = [];
+  /** Roots of the layers, bottom first. */
+  private readonly order: NavigationStack[] = [];
   private rootStack: NavigationStack | undefined;
   private recovered: RouterInternals | undefined;
   private entryIds = 0;
@@ -52,11 +60,91 @@ export class NavigationManager {
   }
 
   /**
-   * The stack the user is most likely looking at: the one that most recently navigated or was
-   * given an outlet. It is what a `back()` that names no stack applies to.
+   * The roots of the layers, bottom first: the window's content, then whatever is presented over
+   * it. The order is not a nest: a layer can leave from anywhere in it, and {@link bringToFront}
+   * and {@link sendToBack} change it.
+   */
+  get layers(): readonly NavigationStack[] {
+    return this.order;
+  }
+
+  /**
+   * The stack the user is looking at, found by position: the top layer, then the selected embedded
+   * stack of each stack's top entry, down to the innermost. Navigating a stack never changes it;
+   * presenting, dismissing, reordering and selecting do.
+   *
+   * It is where a back that names no stack goes.
    */
   get active(): NavigationStack | undefined {
-    return this.activity[this.activity.length - 1];
+    let stack = this.order[this.order.length - 1];
+    for (;;) {
+      const top = stack?.top;
+      const next = top ? (top.selected ?? top.embedded[0]) : undefined;
+      if (!next) {
+        return stack;
+      }
+      stack = next;
+    }
+  }
+
+  /** Moves the layer `stack` belongs to above every other layer. */
+  bringToFront(stack: NavigationStack): void {
+    this.reorder(stack, this.order.length);
+  }
+
+  /** Moves the layer `stack` belongs to below every other layer. */
+  sendToBack(stack: NavigationStack): void {
+    this.reorder(stack, 0);
+  }
+
+  /**
+   * Makes an embedded stack the one the user is looking at among those its page shows (a tab was
+   * selected). Its layer stays where it is: a tab selected underneath a modal is not on top.
+   */
+  select(stack: NavigationStack): void {
+    if (stack.host && this.registered.has(stack)) {
+      stack.host.selected = stack;
+    }
+  }
+
+  /**
+   * A back that names no stack: undoes one step of the active stack, or of the closest stack
+   * hosting it that has something to undo.
+   */
+  back(): Promise<boolean> {
+    for (let stack = this.active; stack; stack = stack.parent ?? undefined) {
+      if (stack.canGoBack()) {
+        return stack.back();
+      }
+    }
+    return Promise.resolve(false);
+  }
+
+  /** The stack named `name` that was used most recently, on screen or not. */
+  find(name: string): NavigationStack | undefined {
+    for (let index = this.activity.length - 1; index >= 0; index--) {
+      if (this.activity[index].name === name) {
+        return this.activity[index];
+      }
+    }
+    return [...this.registered.keys()].reverse().find((stack) => stack.name === name);
+  }
+
+  /** The stack `entry` is in. */
+  stackOfEntry(entry: StackEntry): NavigationStack | undefined {
+    return [...this.registered.keys()].find((stack) => stack.entries.includes(entry));
+  }
+
+  private reorder(stack: NavigationStack, index: number): void {
+    let root = stack;
+    while (root.parent) {
+      root = root.parent;
+    }
+    const current = this.order.indexOf(root);
+    if (current >= 0) {
+      this.order.splice(current, 1);
+      this.order.splice(Math.min(index, this.order.length), 0, root);
+    }
   }
 
   /**
@@ -99,6 +187,9 @@ export class NavigationManager {
       stack,
       stack.events.subscribe((event) => this.eventsSubject.next(event)),
     );
+    if (!stack.host) {
+      this.order.push(stack);
+    }
     return stack;
   }
 
@@ -109,6 +200,10 @@ export class NavigationManager {
       const index = this.activity.indexOf(stack);
       if (index >= 0) {
         this.activity.splice(index, 1);
+      }
+      const layer = this.order.indexOf(stack);
+      if (layer >= 0) {
+        this.order.splice(layer, 1);
       }
       if (this.rootStack === stack) {
         this.rootStack = undefined;

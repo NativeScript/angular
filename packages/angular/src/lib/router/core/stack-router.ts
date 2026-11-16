@@ -1,6 +1,14 @@
 import { LocationStrategy } from '@angular/common';
-import { Injectable } from '@angular/core';
-import { BaseRouteReuseStrategy, ActivatedRouteSnapshot, DetachedRouteHandle, Event, Router } from '@angular/router';
+import { computed, Injectable, Signal, signal } from '@angular/core';
+import {
+  ActivatedRouteSnapshot,
+  BaseRouteReuseStrategy,
+  DetachedRouteHandle,
+  Event,
+  Navigation,
+  Router,
+  UrlTree,
+} from '@angular/router';
 import { merge, Observable, Subject } from 'rxjs';
 import { CommittedNavigation, RouterInternals, StockStateManager } from './internals';
 
@@ -17,9 +25,41 @@ export class StackRouter extends Router {
     return this.allEvents;
   }
 
+  /** The last navigation the stack performed itself, while it is more recent than the pipeline's last one. */
+  private readonly returned = signal<Navigation | null>(null);
+  private readonly lastNavigation = computed(() => this.returned() ?? super.lastSuccessfulNavigation());
+
+  /**
+   * `isActive` and `routerLinkActive` read the URL the router is on from here, so it has to follow
+   * the stack when it goes back without the stock pipeline.
+   */
+  override get lastSuccessfulNavigation(): Signal<Navigation | null> {
+    // This class's fields do not exist yet while the base constructor runs.
+    return this.lastNavigation ?? super.lastSuccessfulNavigation;
+  }
+
   /** @internal */
   emitStackEvent(event: Event): void {
     this.stackEvents.next(event);
+  }
+
+  /** @internal */
+  recordReturn(id: number, url: UrlTree): void {
+    this.returned.set({
+      id,
+      initialUrl: url,
+      extractedUrl: url,
+      finalUrl: url,
+      trigger: 'popstate',
+      extras: {},
+      previousNavigation: null,
+      abort: () => undefined,
+    });
+  }
+
+  /** @internal */
+  forgetReturn(): void {
+    this.returned.set(null);
   }
 }
 

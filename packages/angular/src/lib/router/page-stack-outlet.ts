@@ -28,10 +28,12 @@ import {
   View,
 } from '@nativescript/core';
 import { DetachedLoader } from '../cdk/detached-loader';
+import { NativeDialogRef } from '../cdk/dialog/dialog-ref';
 import { PageService } from '../cdk/frame-page/page.service';
 import { isKnownView, registerElement } from '../element-registry';
 import { FrameService } from '../legacy/frame.service';
 import { NSLocationStrategy } from '../legacy/router/ns-location-strategy';
+import { ModalDialogParams } from '../legacy/directives/dialogs';
 import type { NavigationOptions } from '../legacy/router/ns-location-utils';
 // Imported before the registration below so that legacy's own `registerElement` has already run.
 import { DestructibleInjector, PageRoute, type PageRouterOutlet } from '../legacy/router/page-router-outlet';
@@ -54,6 +56,9 @@ if (!isKnownView('page-router-outlet')) {
  * two; past this, the transition is not coming and waiting longer only stalls the stack.
  */
 export const TRANSITION_TIMEOUT_MS = 10000;
+
+/** The dialog each stack is shown in; absent or `null` for the window's own content. */
+const presentedBy = new WeakMap<NavigationStack, unknown>();
 
 /** A page created for one entry of the stack, and what it takes to tear it down. */
 interface PageRecord {
@@ -112,6 +117,10 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   private readonly name = inject(new HostAttributeToken('name'), { optional: true });
   /** The stack of the page this outlet is in, if any. */
   private readonly hostStack = inject(NavigationStack, { optional: true });
+  private readonly hostEntry = inject(StackEntry, { optional: true });
+  /** The dialog this outlet is declared in, if any. */
+  private readonly dialog: unknown =
+    inject(NativeDialogRef, { optional: true }) ?? inject(ModalDialogParams, { optional: true }) ?? null;
   private stack: NavigationStack | null = null;
   private contexts: ChildrenOutletContexts | null = null;
   private ownsStack = false;
@@ -174,9 +183,18 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
             'Bind them with [routes], or give the outlet a name and register its routes with provideRouteSet(name, routes) or declare them in the root routes with outlet: name.',
         );
       }
-      this.stack = this.manager.createStack({ routes, name: name ?? undefined });
+      // A stack is embedded in the page it is declared in, unless a dialog sits between the two: then
+      // it is that dialog's own layer, although it can still see the page that opened the dialog.
+      const embedded =
+        !!this.hostStack && !!this.hostEntry && (presentedBy.get(this.hostStack) ?? null) === this.dialog;
+      this.stack = this.manager.createStack({
+        routes,
+        name: name ?? undefined,
+        host: embedded && this.hostEntry ? this.hostEntry : undefined,
+      });
       this.ownsStack = true;
     }
+    presentedBy.set(this.stack, this.dialog);
     this.contexts = this.stack.injector.get(ChildrenOutletContexts);
     this.stack.attachOutlet(this);
     if (this.ownsStack) {

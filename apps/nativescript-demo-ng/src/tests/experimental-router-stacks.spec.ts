@@ -293,7 +293,10 @@ describe('experimental router stacks on Frames', () => {
       expect(await router.navigateByUrl('/other')).toBe(true);
       expect(urls(root)).toEqual(['/home', '/other']);
       expect(router.url).toBe('/other');
-      expect(manager.active).toBe(root);
+      // The modal is a layer of its own, and navigating underneath it does not bring the root to the top.
+      expect(modal.host).toBeNull();
+      expect(manager.layers).toEqual([root, modal]);
+      expect(manager.active).toBe(modal);
       expect(urls(modal)).toEqual(['/m1', '/m2', '/m3']);
 
       // Bound to the modal's stack, although the root stack navigated last.
@@ -309,6 +312,8 @@ describe('experimental router stacks on Frames', () => {
       await closed;
       await waitUntil(() => m1.destroyed && m2.destroyed);
       expect(manager.stacks.has(modal)).toBe(false);
+      expect(manager.layers).toEqual([root]);
+      expect(manager.active).toBe(root);
       expect(urls(root)).toEqual(['/home', '/other']);
       // A push under a presented modal finishes natively once the modal is gone.
       await settledFrame(frame, one(OtherPage).page);
@@ -326,6 +331,10 @@ describe('experimental router stacks on Frames', () => {
       await waitUntil(() => childStack()?.entries.length === 1);
       const side = childStack();
       await side.whenSettled();
+      // Declared in a page of the root stack, so embedded in it and not a layer.
+      expect(side.host).toBe(root.top);
+      expect(manager.layers).toEqual([root]);
+      expect(manager.active).toBe(side);
       const s1 = one(SideOne);
       await settledFrame(host.nested.nativeElement, s1.page);
 
