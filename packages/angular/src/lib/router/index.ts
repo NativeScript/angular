@@ -1,0 +1,12 @@
+/** @experimental */
+export { provideExperimentalNativeScriptRouter } from './provide';
+/** @experimental */
+export { PageStackOutlet } from './page-stack-outlet';
+/** @experimental */
+export { NavigationManager } from './core/manager';
+/** @experimental */
+export { NavigationStack } from './core/stack';
+/** @experimental */
+export { StackEntry } from './core/model';
+/** @experimental */
+export type { NativeOperation, StackNavigationExtras, StackOutletHost, StackPresenter } from './core/model';

@@ -116,3 +116,63 @@ Newest entries are at the bottom of each section.
 - **What:** inside a stack, routes are primary. The stack's name selects which route set it gets; it is not an outlet name inside the stack's own router.
 - **Why:** each stack has its own router and outlet tree, so there is nothing for the name to disambiguate there.
 - **Where:** `core/stack.ts`, `attachOutlet`.
+
+## NativeScript layer (`packages/angular/src/lib/router`, outside `core/`)
+
+Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-router.spec.ts` unless an entry says otherwise.
+
+### D17. Names and where things are exported
+
+- **What:** the provider is `provideExperimentalNativeScriptRouter(routes, ...features)`. The outlet directive is `PageStackOutlet`, with the same selector as legacy (`page-router-outlet`), so a template does not change; a component imports one directive or the other. Both, plus `NavigationManager`, `NavigationStack`, `StackEntry` and a few types, are exported from the main entry point and marked `@experimental`.
+- **Why:** you asked for an experimental provider next to the legacy one. Distinct class names avoid colliding with legacy's exports in the same entry point.
+- **Where:** `router/index.ts`, `router/provide.ts`, `router/page-stack-outlet.ts`.
+- **To reverse:** rename, or move to a secondary entry point (`@nativescript/angular/router`) where the legacy names could be reused.
+
+### D18. A native back is detected by comparing the frame with the stack after every transition
+
+- **What:** after each `navigatedTo` of the frame, entries whose page the frame once held and no longer holds are reported to the stack as removed natively.
+- **Why:** it needs no "is this pop mine" flag (a pop the router asked for finds nothing to report, because the stack has already dropped the entry), it also covers iOS's long-press "pop several pages", and the frame's back stack is not yet updated when a page's own `navigatedFrom` fires.
+- **Where:** `page-stack-outlet.ts`, `onFrameNavigatedTo`.
+
+### D19. A page is destroyed when the frame no longer holds it, not when the router lets go of it
+
+- **What:** on a router-initiated back the stack deactivates the page before the native pop runs. The outlet keeps the component alive until the transition is over. If the navigation that deactivated it then fails, the same component is put back instead of a new one being created.
+- **Why:** destroying immediately blanks the page while it animates away.
+- **Where:** `page-stack-outlet.ts`, `deactivate`, `activateWith` (the `leaving` set).
+- **Consequence to know:** `<router-outlet>`s nested inside a page are still emptied immediately by the stock code, and a page whose destruction is deferred outlives the injector of route-level `providers`.
+
+### D20. How replace, reset and pop map to the frame
+
+- **What:** reset is `navigate` with `clearHistory`. Replace uses `frame.replacePage` only when the page the frame shows belongs to an entry that has left the stack; otherwise it navigates. Pop is `frame.goBack(entry)`; when the destination page was never in the frame (see D15) it is put in place with `replacePage`.
+- **Why:** with quick successive navigations the entry being replaced may never have reached the frame, and replacing blindly would remove a page that has to stay.
+- **Where:** `page-stack-outlet.ts`, `navigateTo`, `goBackTo`, `showsRemovedEntry`.
+
+### D21. Operations for entries that have no page, or have already left the stack, do nothing
+
+- **What:** such a push, replace or reset resolves without touching the frame.
+- **Why:** they are entries committed before the outlet existed, or dropped again before their turn in the queue.
+- **Consequence to know:** pages committed before the outlet existed and then covered are not in the frame's back stack, so there is no native back gesture to them until they are returned to through the router.
+
+### D22. A page's transition comes from the navigation that created it
+
+- **What:** `animated` and `transition` are read from the first step of the entry, not its latest one.
+- **Why:** later navigations that stay on the page should not change how the page itself animates.
+- **Where:** `page-stack-outlet.ts`, `navigationEntry`.
+
+### D23. What a page can inject
+
+- **What:** `Page`, `Frame`, `ActivatedRoute`, legacy's `PageRoute`, `ChildrenOutletContexts`, `PageService`, and new: `Router` (the stack's router), `NavigationStack` and `StackEntry`.
+- **Where:** `page-stack-outlet.ts`, `activateWith`.
+
+### D24. Android back press asks the stack; iOS has no equivalent yet
+
+- **What:** on Android the outlet listens to `activityBackPressed` and cancels it when `stack.canNativePop()` says no. Nothing is hooked on iOS.
+- **Why:** it is the only place either platform currently offers to refuse a back before it happens (design §7.4, §11).
+- **Where:** `page-stack-outlet.ts`, `onBackPressed`.
+- **Not proven:** nothing has run on Android.
+
+## Known gaps
+
+- **A native transition that never completes stalls the stack's operation queue.** Nothing times out. Seen in tests when the frame was taken off screen mid-push.
+- **`withComponentInputBinding` has no effect** with `PageStackOutlet` yet.
+- **Legacy test flake, not caused by this work:** the first UI spec to run after launch can fail because the test runner's root frame is still navigating (`testingRootView()` does not wait for it). The new spec waits for the frame's navigation queue itself.

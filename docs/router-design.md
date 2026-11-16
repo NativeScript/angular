@@ -2,7 +2,7 @@
 
 Status: **design, with the headless core implemented** (`packages/angular/src/lib/router/core`, phase 1 of §13). Nothing is wired to a `Frame`, exported from the package, or run on a device yet. Written against `@angular/router` 22.0.8 and `@nativescript/core` 9.
 
-Provenance: the original design discussion (2026-08-17) is lost; only the prompts survived. Items marked **[decided]** come from those prompts or from the follow-up review of this document (2026-11-14). Everything else is a proposal and is open to change. API names are illustrative throughout. [§12](#12-decisions-and-open-points) lists the decisions taken and what is still open.
+Provenance: the original design discussion (2026-08-17) is lost; only the prompts survived. Items marked **[decided]** come from those prompts or from the follow-up review of this document (2026-11-14). Everything else is a proposal and is open to change. API names are illustrative throughout. [§12](#12-decisions-and-open-points) lists the decisions taken and what is still open. Choices made during implementation that were not yours are logged separately in `docs/router-decisions.md`.
 
 ---
 
@@ -380,7 +380,7 @@ None of these block the design; each one removes a runtime recovery from `intern
 
 ## 13. Suggested phasing
 
-1. **Headless core.** A stock router per stack with the stack/entry model, the commit hook, going back and native removals outside the pipeline, steps that stay on the page, teardown, and the §7 guard rules, tested in Jest against a fake presenter and a fake outlet, no device. *In progress:* `router/core` and its suite exist. Still missing from this phase: the guard context injectable, child stacks and partitioning, the aggregate `Router` with composite URL, and the experimental provider.
+1. **Headless core.** *Done:* a stock router per stack with the stack/entry model, the commit hook, going back and native removals outside the pipeline, steps that stay on the page, teardown, the §7 guard rules, an outlet that can attach late, and a headless provider that makes the root `Router` the root stack's router; tested in Jest against a fake outlet, no device. *Not done:* the guard context injectable, child stacks and partitioning, the aggregate `Router` with composite URL.
 2. **Single window parity.** Stack outlet on `Frame`, forward and back navigation, `clearHistory`/`replaceUrl`, existing demo-app router specs passing, behind the experimental provider.
 3. **Modals as stacks.** Dialog services on the presenter contract; `navigationDepth` family removed.
 4. **Guards on native back.** Core hooks from §11, policy from §7.4, guard context injectable.
