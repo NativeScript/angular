@@ -37,9 +37,9 @@ import {
   StackEntry,
 } from '@nativescript/angular';
 import { TRANSITION_TIMEOUT_MS } from '@nativescript/angular/lib/router/page-stack-outlet';
-import { Frame, NavigationEntry, Page, View } from '@nativescript/core';
+import { Application, Frame, isAndroid, NavigationEntry, Page, View } from '@nativescript/core';
 import { filter, firstValueFrom } from 'rxjs';
-import { closeRemainingModals, waitUntil } from './test-utils.spec';
+import { closeRemainingModals, topRootModalView, waitUntil } from './test-utils.spec';
 
 const created: TrackedPage[] = [];
 const LAUNCH_TIMEOUT = 20000;
@@ -172,6 +172,8 @@ class NumberedPage extends TrackedPage {
 
 const never = new Promise<string>(() => undefined);
 
+let allowLeave = true;
+
 const routes: Routes = [
   { path: '', redirectTo: 'home', pathMatch: 'full' },
   { path: 'home', component: HomePage },
@@ -182,6 +184,7 @@ const routes: Routes = [
   { path: 'item/:id', component: ItemPage, data: { title: 'An item' } },
   { path: 'p/:n', component: NumberedPage },
   { path: 'slow', component: OtherPage, resolve: { value: () => never } },
+  { path: 'guarded', component: CoverPage, canDeactivate: [() => allowLeave] },
 ];
 
 const sideRoutes: Routes = [{ path: 's1', component: SideOne }];
@@ -637,4 +640,214 @@ describe('experimental router stacks on Frames', () => {
       SPEC_TIMEOUT,
     );
   });
+
+  if (isAndroid) {
+    describe('Android back press', () => {
+      /** What the system does for a back press on Android 13+: the dispatcher runs core's callback. */
+      const pressBack = () => Application.android.foregroundActivity.getOnBackPressedDispatcher().onBackPressed();
+      const pressBackInDialog = (modalView: View) =>
+        (
+          modalView as unknown as {
+            _dialogFragment: { getDialog(): { getOnBackPressedDispatcher(): { onBackPressed(): void } } };
+          }
+        )._dialogFragment
+          .getDialog()
+          .getOnBackPressedDispatcher()
+          .onBackPressed();
+      const numbered = (name: string) => live(NumberedPage).find((page) => page.name === name);
+      const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+      beforeEach(() => (allowLeave = true));
+
+      it(
+        'pops the stack, and the router follows',
+        async () => {
+          await setUp();
+          await start();
+          const home = one(HomePage);
+          expect(await router.navigateByUrl('/other')).toBe(true);
+          await root.whenSettled();
+
+          pressBack();
+          await settledFrame(frame, home.page);
+          await waitUntil(() => root.entries.length === 1);
+
+          expect(urls(root)).toEqual(['/home']);
+          expect(router.url).toBe('/home');
+          expect(live(OtherPage)).toEqual([]);
+        },
+        SPEC_TIMEOUT,
+      );
+
+      it(
+        'is refused by a synchronous canDeactivate, and nothing native happens',
+        async () => {
+          await setUp();
+          await start();
+          const home = one(HomePage);
+          expect(await router.navigateByUrl('/guarded')).toBe(true);
+          await root.whenSettled();
+          const guarded = one(CoverPage);
+          allowLeave = false;
+
+          pressBack();
+          await pause(1000);
+
+          expect(urls(root)).toEqual(['/home', '/guarded']);
+          expect(frame.currentPage).toBe(guarded.page);
+          expect(frame.backStack.length).toBe(1);
+          expect(frame.navigationQueueIsEmpty()).toBe(true);
+
+          allowLeave = true;
+          pressBack();
+          await settledFrame(frame, home.page);
+          await waitUntil(() => root.entries.length === 1);
+          expect(urls(root)).toEqual(['/home']);
+        },
+        SPEC_TIMEOUT,
+      );
+
+      it(
+        'goes back in the stack of an open modal',
+        async () => {
+          await setUp();
+          await start();
+          const home = one(HomePage);
+          const dialog = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
+          await firstValueFrom(dialog.afterOpened());
+          await waitUntil(() => childStack()?.entries.length === 1);
+          const modal = childStack();
+          await modal.whenSettled();
+          const m1 = one(ModalOne);
+          expect(await modal.router.navigateByUrl('/m2')).toBe(true);
+          await modal.whenSettled();
+          await settledFrame(m1.frame, one(ModalTwo).page);
+
+          pressBackInDialog(topRootModalView());
+          await settledFrame(m1.frame, m1.page);
+          await waitUntil(() => modal.entries.length === 1);
+          expect(urls(modal)).toEqual(['/m1']);
+          expect(urls(root)).toEqual(['/home']);
+
+          const closed = firstValueFrom(dialog.afterClosed());
+          pressBackInDialog(topRootModalView());
+          await closed;
+          await waitUntil(() => !manager.stacks.has(modal));
+          expect(manager.layers).toEqual([root]);
+          expect(urls(root)).toEqual(['/home']);
+        },
+        SPEC_TIMEOUT,
+      );
+
+      it(
+        'goes back in the innermost stack that can go back',
+        async () => {
+          await setUp();
+          await start('/p/a');
+          expect(await router.navigateByUrl('/tabs')).toBe(true);
+          await root.whenSettled();
+          const tabs = one(TabsHostPage);
+          const nested = tabs.nested.nativeElement;
+          await waitUntil(() => childStack()?.entries.length === 1);
+          const child = childStack();
+          await child.whenSettled();
+          const c1 = one(ChildOne);
+          await settledFrame(nested, c1.page);
+          expect(await child.router.navigateByUrl('/c2')).toBe(true);
+          await child.whenSettled();
+          await settledFrame(nested, one(ChildTwo).page);
+
+          pressBack();
+          await settledFrame(nested, c1.page);
+          await waitUntil(() => child.entries.length === 1);
+          expect(urls(child)).toEqual(['/c1']);
+          expect(urls(root)).toEqual(['/p/a', '/tabs']);
+
+          pressBack();
+          await settledFrame(frame, numbered('a').page);
+          await waitUntil(() => root.entries.length === 1);
+          expect(urls(root)).toEqual(['/p/a']);
+          await waitUntil(() => !manager.stacks.has(child));
+          expect(tabs.destroyed).toBe(true);
+        },
+        SPEC_TIMEOUT,
+      );
+
+      it(
+        'goes back on screen when the topmost frame is a hidden nested one',
+        async () => {
+          await setUp();
+          await start('/p/a');
+          expect(await router.navigateByUrl('/tabs')).toBe(true);
+          await root.whenSettled();
+          const tabs = one(TabsHostPage);
+          const nested = tabs.nested.nativeElement;
+          await waitUntil(() => childStack()?.entries.length === 1);
+          const child = childStack();
+          await child.whenSettled();
+          await settledFrame(nested, one(ChildOne).page);
+          expect(await router.navigateByUrl('/cover')).toBe(true);
+          await root.whenSettled();
+          expect(await child.router.navigateByUrl('/c2')).toBe(true);
+          await child.whenSettled();
+          expect(nested.isLoaded).toBe(false);
+          expect(Frame.topmost()).toBe(nested);
+
+          pressBack();
+          await settledFrame(frame, tabs.page);
+          await waitUntil(() => root.entries.length === 2);
+
+          expect(urls(root)).toEqual(['/p/a', '/tabs']);
+          expect(live(CoverPage)).toEqual([]);
+          await settledFrame(nested, one(ChildTwo).page);
+          expect(urls(child)).toEqual(['/c1', '/c2']);
+          expect(pagesOf(nested)).toEqual(entryPages(child));
+        },
+        SPEC_TIMEOUT,
+      );
+
+      it(
+        'follows two modals closed out of order',
+        async () => {
+          await setUp();
+          await start();
+          const home = one(HomePage);
+          const first = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
+          await firstValueFrom(first.afterOpened());
+          await waitUntil(() => manager.layers.length === 2);
+          const firstStack = manager.layers[1];
+          await firstStack.whenSettled();
+          // Closing a modal on Android before its frame has shown its first page is not covered here.
+          const [firstM1] = live(ModalOne);
+          await settledFrame(firstM1.frame, firstM1.page);
+          const second = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
+          await firstValueFrom(second.afterOpened());
+          await waitUntil(() => manager.layers.length === 3);
+          const secondStack = manager.layers[2];
+          await secondStack.whenSettled();
+          const secondM1 = live(ModalOne).find((page) => page !== firstM1);
+          await settledFrame(secondM1.frame, secondM1.page);
+          expect(manager.active).toBe(secondStack);
+
+          const closed = firstValueFrom(first.afterClosed());
+          first.close();
+          await closed;
+          await waitUntil(() => !manager.stacks.has(firstStack));
+
+          expect(topRootModalView()?.isLoaded).toBe(true);
+          expect(manager.layers).toEqual([root, secondStack]);
+          expect(manager.active).toBe(secondStack);
+          expect(urls(secondStack)).toEqual(['/m1']);
+
+          const secondClosed = firstValueFrom(second.afterClosed());
+          second.close();
+          await secondClosed;
+          await waitUntil(() => !manager.stacks.has(secondStack));
+          expect(manager.layers).toEqual([root]);
+          expect(manager.active).toBe(root);
+        },
+        SPEC_TIMEOUT,
+      );
+    });
+  }
 });

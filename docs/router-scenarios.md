@@ -30,15 +30,15 @@ Status key: **J** covered by a Jest spec with fake outlets · **D** covered by a
 
 ## B. Modals
 
-| #   | Scenario                                                                                        | Expected                                                                                                              | Status |
-| --- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------ |
-| B1  | Modal with its own stack over the root; navigate two pages inside; back; close                  | The modal's stack has its own router; root entries and URL never change; closing destroys the modal's stack and pages | J D    |
-| B2  | Modal open; navigate the **root** stack programmatically                                        | Root gains an entry; the modal stays the active stack; the modal's entries are untouched                              | J D    |
-| B3  | Modal A over root, modal B over A; a back that names no stack                                   | Goes to B                                                                                                             | J      |
-| B4  | Modals A and B open; **A is closed first** (possible on Android, and with root-layout overlays) | A's stack is destroyed; B stays active and intact; closing B then makes the root active                               | J      |
-| B5  | The same route set shown in two modals at once                                                  | Two independent stacks with the same name; navigating one does not affect the other                                   | J      |
-| B6  | Modal opened while the root stack has a navigation pending                                      | The pending navigation completes on the root; the modal is unaffected                                                 | –      |
-| B7  | Modal dismissed natively (swipe down on iOS)                                                    | Treated like a close: stack destroyed, no guards asked after the fact, a warning if it had `canDeactivate`            | –      |
+| #   | Scenario                                                                                        | Expected                                                                                                              | Status                        |
+| --- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| B1  | Modal with its own stack over the root; navigate two pages inside; back; close                  | The modal's stack has its own router; root entries and URL never change; closing destroys the modal's stack and pages | J D                           |
+| B2  | Modal open; navigate the **root** stack programmatically                                        | Root gains an entry; the modal stays the active stack; the modal's entries are untouched                              | J D                           |
+| B3  | Modal A over root, modal B over A; a back that names no stack                                   | Goes to B                                                                                                             | J                             |
+| B4  | Modals A and B open; **A is closed first** (possible on Android, and with root-layout overlays) | A's stack is destroyed; B stays active and intact; closing B then makes the root active                               | J D (Android; see known gaps) |
+| B5  | The same route set shown in two modals at once                                                  | Two independent stacks with the same name; navigating one does not affect the other                                   | J                             |
+| B6  | Modal opened while the root stack has a navigation pending                                      | The pending navigation completes on the root; the modal is unaffected                                                 | –                             |
+| B7  | Modal dismissed natively (swipe down on iOS)                                                    | Treated like a close: stack destroyed, no guards asked after the fact, a warning if it had `canDeactivate`            | –                             |
 
 ## C. Tabs and other embedded stacks
 

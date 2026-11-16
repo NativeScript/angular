@@ -402,11 +402,10 @@ None of these block the design; each one removes a runtime recovery from `intern
 Implemented and committed on `feat/native-router` (see `docs/router-decisions.md` for the choices made on the way and `docs/router-scenarios.md` for what is tested):
 
 - **Core** (`router/core`, Jest, no device): a stock router per stack; entries and steps; back and native removals outside the pipeline; the §7 guard rules; layers, the positional active stack and selection; entries owning embedded stacks; named route sets; a headless provider.
-- **NativeScript layer, proven on an iOS simulator:** `provideExperimentalNativeScriptRouter`; `PageStackOutlet` (same `page-router-outlet` selector) for the root stack, for stacks embedded in a page and for stacks in a dialog; `RouterExtensions` on stacks under its legacy token; legacy `nsRouterLink`/`nsRouterLinkActive` unchanged; component input binding; navigating a stack that is not on screen; native back over one or several pages.
+- **NativeScript layer, proven on an iOS 26 simulator and an Android 15 emulator:** `provideExperimentalNativeScriptRouter`; `PageStackOutlet` (same `page-router-outlet` selector) for the root stack, for stacks embedded in a page and for stacks in a dialog; `RouterExtensions` on stacks under its legacy token; legacy `nsRouterLink`/`nsRouterLinkActive` unchanged; component input binding; navigating a stack that is not on screen; native back over one or several pages.
 
 Not built yet, roughly in the order they matter:
 
-1. **Android.** Nothing is proven there yet.
 2. **Tab views and root-layout overlays calling `select`/`bringToFront`.** Until then the first embedded stack of a page counts as selected and layers stay in creation order.
 3. **The rest of back bubbling (§7.5):** a modal's root closing the modal, leaving the app from the window's root.
 4. **A parent routing its child stacks** (§5, legacy `/home/(feed:x)` URLs and `{ outlets: … }` commands), and with it the composite URL and the aggregate root `Router` of §4.

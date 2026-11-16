@@ -57,6 +57,9 @@ if (!isKnownView('page-router-outlet')) {
  */
 export const TRANSITION_TIMEOUT_MS = 10000;
 
+/** The outlet showing each frame, so that a back press can be handed to the outlet of another frame. */
+const outlets = new WeakMap<Frame, PageStackOutlet>();
+
 /** The dialog each stack is shown in; absent or `null` for the window's own content. */
 const presentedBy = new WeakMap<NavigationStack, unknown>();
 
@@ -144,6 +147,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     this.manager = manager;
     this.setActionBarVisibility(inject(new HostAttributeToken('actionBarVisibility'), { optional: true }));
     this.frame.on(Frame.navigatedToEvent, this.onFrameNavigatedTo);
+    outlets.set(this.frame, this);
     if (isAndroid) {
       Application.android.on(Application.android.activityBackPressedEvent, this.onBackPressed);
     }
@@ -207,6 +211,9 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   ngOnDestroy(): void {
     this.destroyed = true;
     this.frame.off(Frame.navigatedToEvent, this.onFrameNavigatedTo);
+    if (outlets.get(this.frame) === this) {
+      outlets.delete(this.frame);
+    }
     if (isAndroid) {
       Application.android.off(Application.android.activityBackPressedEvent, this.onBackPressed);
     }
@@ -659,14 +666,42 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
    * press; only the one whose frame is about to go back answers.
    */
   private readonly onBackPressed = (args: AndroidActivityBackPressedEventData) => {
-    const stack = this.stack;
-    if (this.destroyed || !stack || args.cancel || frameGoingBack(args) !== this.frame) {
+    if (this.destroyed || !this.stack || args.cancel || frameGoingBack(args) !== this.frame) {
       return;
     }
-    if (!this.ngZone.run(() => stack.canNativePop())) {
+    if (args.object instanceof View) {
+      // A dialog's back press: on Android 13+ core dismisses the dialog without asking the frames
+      // inside it. The frame shown in the dialog goes back first; at its root the dialog closes.
+      if (isInside(this.frame, args.object)) {
+        args.cancel = true;
+        if (this.allowsNativePop()) {
+          this.frame.goBack();
+        }
+      }
+      return;
+    }
+    if (!this.frame.isLoaded) {
+      // Core picked this frame because a navigation while it was covered made it the topmost one,
+      // but the user is looking at another frame: go back there instead.
+      const visible = visibleFrameGoingBack();
+      if (visible) {
+        args.cancel = true;
+        const outlet = outlets.get(visible);
+        if (!outlet || outlet.allowsNativePop()) {
+          visible.goBack();
+        }
+      }
+      return;
+    }
+    if (!this.allowsNativePop()) {
       args.cancel = true;
     }
   };
+
+  private allowsNativePop(): boolean {
+    const stack = this.stack;
+    return !stack || this.ngZone.run(() => stack.canNativePop());
+  }
 
   private requireStack(): NavigationStack {
     if (!this.stack) {
@@ -685,6 +720,26 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   private setActionBarVisibility(visibility: string | null): void {
     this.frame.actionBarVisibility = visibility === 'always' || visibility === 'never' ? visibility : 'auto';
   }
+}
+
+function isInside(view: View, ancestor: View): boolean {
+  for (let current = view.parent; current; current = current.parent) {
+    if (current === ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The innermost frame on screen that can go back. */
+function visibleFrameGoingBack(): Frame | undefined {
+  const frames = Frame._stack();
+  for (let index = frames.length - 1; index >= 0; index--) {
+    if (frames[index].isLoaded && frames[index].canGoBack()) {
+      return frames[index];
+    }
+  }
+  return undefined;
 }
 
 /**

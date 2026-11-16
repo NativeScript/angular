@@ -219,7 +219,22 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **What:** on Android the outlet listens to `activityBackPressed` and cancels it when `stack.canNativePop()` says no. Nothing is hooked on iOS.
 - **Why:** it is the only place either platform currently offers to refuse a back before it happens (design §7.4, §11).
 - **Where:** `page-stack-outlet.ts`, `onBackPressed`.
-- **Not proven:** nothing has run on Android.
+- **Proven:** on an Android 15 (API 35) emulator, with real back key presses: a press pops the stack and the router follows; a synchronous `canDeactivate` returning false refuses it and nothing native happens.
+
+### D40. Android back inside a dialog goes back in the dialog's stack first
+
+- **What:** when a back press comes from a dialog and the stack shown in it can go back, the outlet cancels the press and pops that stack. Only at the stack's root does the press close the dialog.
+- **Why:** on Android 13 and later `@nativescript/core` dismisses the whole dialog on back without asking the frames inside it. Popping first is design §7.5.
+- **Where:** `page-stack-outlet.ts`, `onBackPressed` (the dialog branch).
+- **Proven:** API 35. Read, not run, for APIs below 33.
+- **Not done:** a `canDeactivate` refusal at the dialog stack's root does not stop the dialog from closing.
+
+### D41. Android back never goes to a frame that is not on screen
+
+- **What:** `@nativescript/core` picks the "topmost" frame for a back press, and a frame becomes topmost when it is navigated, even while its page is covered (scenario C8). When core's pick is a frame that is not loaded, the outlet cancels the press and sends the back to the innermost frame on screen that can go back, asking that frame's stack first.
+- **Why:** without it the press did nothing visible after navigating a covered stack.
+- **Where:** `page-stack-outlet.ts`, `onBackPressed` and `visibleFrameGoingBack`.
+- **Proven:** API 35.
 
 ### D28. Every `page-router-outlet` is one stack
 
@@ -279,6 +294,7 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **Going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck (iOS).** `@nativescript/core`'s page controller skips finishing the transition while it presents another controller. A forward push under a modal completes once the modal closes.
 - **A push on the root while a modal covers it waits out the ten-second watchdog** before the queue moves on, because the frame is loaded but the transition does not finish until the modal is gone. Open question: should "covered by a modal" count as not on screen (D34)?
 - **`Frame.topmost()` can be a hidden frame.** `@nativescript/core` moves a frame to the top of its frame stack when it is navigated, even while unloaded, so after navigating a covered child stack (C8) the "topmost" frame is that hidden one. This affects Android's own back handling and anything that falls back to `Frame.topmost()`, including the dialog services.
-- **Nothing has run on Android.** The back-press handling (D24) and replace on a covered frame are unverified there.
+- **Closing two modals out of order on Android can crash in a narrow window.** If the first modal is closed within a few milliseconds of the second opening, before the second's frame has shown its first page, closing the second then crashes natively (`No view found for id … for fragment`). Two repros without the router do not crash, so the timing of the stack's first navigation is the likely trigger. Root cause not found. When both frames have shown their first page (about 25 ms), out-of-order closing works and the router follows.
+- **Android below API 33, predictive back, and activity recreation** (rotation, process death) have not been run.
 - **An outlet re-attached to a stack that outlived its previous outlet** recreates pages whose components the old outlet destroyed; untested.
 - **Legacy test flake, not caused by this work:** the first UI spec to run after launch can fail because the test runner's root frame is still navigating (`testingRootView()` does not wait for it). The new specs wait for the frame's navigation queue themselves.
