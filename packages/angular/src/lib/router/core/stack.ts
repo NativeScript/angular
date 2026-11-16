@@ -112,7 +112,7 @@ export class NavigationStack {
   ) {
     this.name = options.name ?? null;
     this.host = options.host ?? null;
-    this.parent = this.host ? (manager.stackOfEntry(this.host) ?? null) : null;
+    this.parent = this.host?.stack ?? null;
     this.host?.embedded.push(this);
     if (options.presenter) {
       this.presentWith(options.presenter);
@@ -438,7 +438,7 @@ export class NavigationStack {
         : extras.replaceUrl || origin.transient
           ? 'replace'
           : 'push';
-    this.commit = { kind, step, origin, entry: new StackEntry(this.manager.nextEntryId(), step) };
+    this.commit = { kind, step, origin, entry: new StackEntry(this.manager.nextEntryId(), this, step) };
   }
 
   /** Activation succeeded: the committed navigation becomes history and, for a page, a native operation. */

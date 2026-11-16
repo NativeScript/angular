@@ -56,6 +56,8 @@ export class StackEntry {
 
   constructor(
     readonly id: number,
+    /** Known from the moment the entry is created, before it is part of the stack's history. */
+    readonly stack: NavigationStack,
     first: EntryStep,
   ) {
     this.steps = [first];

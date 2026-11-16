@@ -30,6 +30,8 @@ export class FakeHost implements StackOutletHost {
   readonly pages = new Map<StackEntry, FakeComponentRef>();
   /** When true an operation stays in flight until {@link release} is called. */
   manual = false;
+  /** Called when a page has been created, the way a page's own template would create nested outlets. */
+  created: ((entry: StackEntry) => void) | null = null;
   /** Makes the next activation throw, before or after the component exists. */
   failNextActivation: false | 'before-create' | 'after-create' = false;
 
@@ -85,6 +87,7 @@ export class FakeHost implements StackOutletHost {
     };
     this.pages.set(entry, this.ref);
     this.log.push(`create:${label}`);
+    this.created?.(entry);
     if (failure === 'after-create') {
       throw new Error('activation failed');
     }

@@ -1,6 +1,6 @@
 # NativeScript Router — design sketch
 
-Status: **design, with the headless core implemented** (`packages/angular/src/lib/router/core`, phase 1 of §13). Nothing is wired to a `Frame`, exported from the package, or run on a device yet. Written against `@angular/router` 22.0.8 and `@nativescript/core` 9.
+Status: **design, partly implemented.** The core, the experimental provider and the `page-router-outlet` on a `Frame` exist and are tested in Jest, on an iOS 26 simulator and on an Android 15 emulator; §13 says what is built and what is not. Written against `@angular/router` 22.0.8 and `@nativescript/core` 9.
 
 Provenance: the original design discussion (2026-08-17) is lost; only the prompts survived. Items marked **[decided]** come from those prompts or from the follow-up review of this document (2026-11-14). Everything else is a proposal and is open to change. API names are illustrative throughout. [§12](#12-decisions-and-open-points) lists the decisions taken and what is still open. Choices made during implementation that were not yours are logged separately in `docs/router-decisions.md`.
 
@@ -100,7 +100,7 @@ A stack is either **embedded** in a page of another stack (a tab, a nested frame
 - **Navigating never changes the order.** Switching a tab programmatically, or navigating any stack, while a modal is on top leaves the modal on top. Only presenting, dismissing, reordering and selecting change what is active.
 - **The active stack is found by position, not by recency:** the top layer, then the selected embedded stack of each stack's top entry, down to the innermost. It is the target of system back and of a `back()` that names no stack.
 - An embedded stack hosted by an entry that is covered is unreachable until that entry is on top again; its selection and history are kept.
-- **A stack that is not on screen can still be navigated by code** (proposal, to be proven on a device). The navigation is an ordinary one for that stack: guards and resolvers run and its router state commits immediately. The native change waits until the stack's frame is on screen again and is then applied without animation, since the user never saw the state before it. So "accept and go to user" from a page pushed over the tabs navigates the tab first and then goes back, and the tab is already on the user page when it is revealed. Going back first and navigating afterwards remains possible when the push should be seen.
+- **A stack that is not on screen can still be navigated by code** (implemented; proven on iOS and Android). The navigation is an ordinary one for that stack: guards and resolvers run and its router state commits immediately. The native change waits until the stack's frame is on screen again and is then applied without animation, since the user never saw the state before it. So "accept and go to user" from a page pushed over the tabs navigates the tab first and then goes back, and the tab is already on the user page when it is revealed. Going back first and navigating afterwards remains possible when the push should be seen.
 
 `docs/router-scenarios.md` lists the situations this has to get right; they are the acceptance tests for the model.
 

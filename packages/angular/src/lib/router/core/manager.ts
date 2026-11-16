@@ -130,11 +130,6 @@ export class NavigationManager {
     return [...this.registered.keys()].reverse().find((stack) => stack.name === name);
   }
 
-  /** The stack `entry` is in. */
-  stackOfEntry(entry: StackEntry): NavigationStack | undefined {
-    return [...this.registered.keys()].find((stack) => stack.entries.includes(entry));
-  }
-
   private reorder(stack: NavigationStack, index: number): void {
     let root = stack;
     while (root.parent) {

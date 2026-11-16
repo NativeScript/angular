@@ -182,6 +182,25 @@ describe('stacks together', () => {
       expect(manager.stacks.has(two)).toBe(false);
     });
 
+    it('C4: bubbles out of a tab that its page created while it was being activated', async () => {
+      const root = await at(open(), '/a');
+      let tab: NavigationStack | undefined;
+      hosts.get(root)!.created = (entry) => {
+        tab = open({ host: entry });
+      };
+      await root.navigateByUrl('/tabs');
+      hosts.get(root)!.created = null;
+      await tab!.navigateByUrl('/a');
+
+      expect(tab!.host).toBe(root.top);
+      expect(tab!.parent).toBe(root);
+      expect(manager.active).toBe(tab);
+
+      await manager.back();
+      expect(urls(root)).toEqual(['/a']);
+      expect(manager.stacks.has(tab!)).toBe(false);
+    });
+
     it('C5: tabs under a covered page are unreachable and come back as they were', async () => {
       const { root, two } = await tabs();
       manager.select(two);

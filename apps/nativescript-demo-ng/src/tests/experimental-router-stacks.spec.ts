@@ -336,6 +336,7 @@ describe('experimental router stacks on Frames', () => {
       await side.whenSettled();
       // Declared in a page of the root stack, so embedded in it and not a layer.
       expect(side.host).toBe(root.top);
+      expect(side.parent).toBe(root);
       expect(manager.layers).toEqual([root]);
       expect(manager.active).toBe(side);
       const s1 = one(SideOne);

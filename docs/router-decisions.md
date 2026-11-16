@@ -146,13 +146,7 @@ Newest entries are at the bottom of each section.
 - **What:** when an entry leaves its stack by any path (back, replace, reset, native removal of one or several pages, the stack being destroyed), the stacks embedded in its page are destroyed by the core itself.
 - **Why:** your rule that the router must never be out of sync with native. It no longer depends on Angular getting around to destroying the page's components.
 - **Where:** `core/stack.ts`, `discard`.
-
-### D38. How an outlet knows whether its stack is embedded or a layer
-
-- **What:** an outlet inside a page creates a stack embedded in that page's entry. If a dialog sits between the outlet and that page, the stack is the dialog's own layer instead. The outlet tells by comparing the dialog it can inject (`NativeDialogRef` or legacy's `ModalDialogParams`) with the one its hosting stack was created under.
-- **Why:** a dialog opened from a page still sees that page's injector, so "is there a hosting page" alone would make every modal look like a tab.
-- **Where:** `page-stack-outlet.ts`, `ngOnInit` (`presentedBy`).
-- **Consequence to know:** an overlay shown by other means (a root layout) from inside a page is classified as embedded in that page. It needs an explicit input, which does not exist yet.
+- **Related:** an entry knows its stack from the moment it is created (`StackEntry.stack`), because a page's template creates its nested outlets while the page is still being activated, before the entry is part of the history.
 
 ### D39. `isActive` follows the stack when it goes back
 
@@ -220,6 +214,13 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **Why:** it is the only place either platform currently offers to refuse a back before it happens (design §7.4, §11).
 - **Where:** `page-stack-outlet.ts`, `onBackPressed`.
 - **Proven:** on an Android 15 (API 35) emulator, with real back key presses: a press pops the stack and the router follows; a synchronous `canDeactivate` returning false refuses it and nothing native happens.
+
+### D38. How an outlet knows whether its stack is embedded or a layer
+
+- **What:** an outlet inside a page creates a stack embedded in that page's entry. If a dialog sits between the outlet and that page, the stack is the dialog's own layer instead. The outlet tells by comparing the dialog it can inject (`NativeDialogRef` or legacy's `ModalDialogParams`) with the one its hosting stack was created under.
+- **Why:** a dialog opened from a page still sees that page's injector, so "is there a hosting page" alone would make every modal look like a tab.
+- **Where:** `page-stack-outlet.ts`, `ngOnInit` (`presentedBy`).
+- **Consequence to know:** an overlay shown by other means (a root layout) from inside a page is classified as embedded in that page. It needs an explicit input, which does not exist yet.
 
 ### D40. Android back inside a dialog goes back in the dialog's stack first
 
