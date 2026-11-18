@@ -17,4 +17,4 @@ export { StackEntry } from './core/model';
 /** @experimental */
 export type { NativeOperation, StackNavigationExtras, StackOutletHost, StackPresenter } from './core/model';
 /** @experimental */
-export type { LayerOptions, StackOptions } from './core/manager';
+export type { StackOptions } from './core/manager';

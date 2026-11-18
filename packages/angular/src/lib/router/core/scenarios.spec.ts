@@ -340,7 +340,7 @@ describe('stacks together', () => {
       expect(manager.isCovered(second)).toBe(false);
     });
 
-    it('C12: tabs in a modal are one layer with the modal, and closing the modal removes the layer', async () => {
+    it('C12: tabs in a modal are one layer with the modal', async () => {
       const root = await at(open(), '/a');
       const sheet = manager.createLayer();
       const one = await at(open({ layer: sheet }), '/a');
@@ -354,6 +354,7 @@ describe('stacks together', () => {
 
       manager.destroyStack(one);
       manager.destroyStack(two);
+      manager.removeLayer(sheet);
       expect(layerIds()).toEqual([[root.id]]);
       expect(manager.active).toBe(root);
     });
@@ -366,28 +367,49 @@ describe('stacks together', () => {
       expect(manager.active).toBe(tab);
     });
 
-    it('B8: a back at the root of a modal dismisses it; at the root of the window it does nothing', async () => {
-      const root = await at(open(), '/a');
-      let dismissed = 0;
-      const sheet = manager.createLayer({ dismiss: () => dismissed++ });
+    it('B8: a back that names no stack at the root of a modal does nothing, and never reaches the stacks under it', async () => {
+      const root = await at(open(), '/a', '/b');
+      const sheet = manager.createLayer();
       const modal = await at(open({ layer: sheet }), '/a', '/b');
 
       await expect(manager.back()).resolves.toBe(true);
       expect(urls(modal)).toEqual(['/a']);
-      expect(dismissed).toBe(0);
 
-      await expect(manager.back()).resolves.toBe(true);
-      expect(dismissed).toBe(1);
-
-      manager.destroyStack(modal);
       await expect(manager.back()).resolves.toBe(false);
-      expect(urls(root)).toEqual(['/a']);
+      expect(urls(modal)).toEqual(['/a']);
+      expect(urls(root)).toEqual(['/a', '/b']);
     });
 
-    it('B9: a back at the root of a tab inside a modal bubbles to the page, then dismisses the modal', async () => {
+    it('B10: a modal without navigation covers the stacks under it while it is open', async () => {
+      const root = await at(open(), '/a', '/b');
+      const modal = manager.createLayer();
+
+      expect(manager.active).toBeUndefined();
+      expect(manager.isCovered(root)).toBe(true);
+      await expect(manager.back()).resolves.toBe(false);
+      expect(urls(root)).toEqual(['/a', '/b']);
+
+      manager.removeLayer(modal);
+      expect(manager.active).toBe(root);
+      expect(manager.isCovered(root)).toBe(false);
+    });
+
+    it('B11: the layer of a modal outlives its stacks until the modal closes', async () => {
+      const root = await at(open(), '/a');
+      const sheet = manager.createLayer();
+      const modal = await at(open({ layer: sheet }), '/a');
+
+      manager.destroyStack(modal);
+      expect(manager.layers).toContain(sheet);
+      expect(manager.isCovered(root)).toBe(true);
+
+      manager.removeLayer(sheet);
+      expect(manager.layers).not.toContain(sheet);
+    });
+
+    it('B9: a back that names no stack at the root of a tab inside a modal bubbles to the modal page', async () => {
       await at(open(), '/a');
-      let dismissed = 0;
-      const sheet = manager.createLayer({ dismiss: () => dismissed++ });
+      const sheet = manager.createLayer();
       const modal = await at(open({ layer: sheet }), '/a', '/tabs');
       const tab = await at(open({ host: modal.top! }), '/a');
 
@@ -396,8 +418,7 @@ describe('stacks together', () => {
       expect(urls(modal)).toEqual(['/a']);
       expect(manager.stacks.has(tab)).toBe(false);
 
-      await manager.back();
-      expect(dismissed).toBe(1);
+      await expect(manager.back()).resolves.toBe(false);
     });
   });
 });

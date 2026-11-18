@@ -42,7 +42,7 @@ import { INPUT_BINDER } from '../legacy/router/router-component-input-binder';
 import { RouterExtensions } from '../legacy/router/router-extensions';
 import { PAGE_FACTORY, PageFactory } from '../tokens';
 import { ViewUtil } from '../view-util';
-import { Layer, NavigationManager } from './core/manager';
+import { DIALOG_LAYER, Layer, NavigationManager } from './core/manager';
 import { NativeOperation, StackEntry, StackOutletHost } from './core/model';
 import { NavigationStack } from './core/stack';
 import { StackRouterExtensions } from './router-extensions';
@@ -136,6 +136,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   /** The dialog this outlet is declared in, if any. */
   private readonly dialog: unknown =
     inject(NativeDialogRef, { optional: true }) ?? inject(ModalDialogParams, { optional: true }) ?? null;
+  private readonly dialogLayer = inject(DIALOG_LAYER, { optional: true });
   private stack: NavigationStack | null = null;
   private contexts: ChildrenOutletContexts | null = null;
   private ownsStack = false;
@@ -668,18 +669,20 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
    */
   /**
    * The layer for a stack that is not in a page: the dialog's, shared by every outlet of that
-   * dialog, or else the window's content. A back at the root of a dialog's stacks closes it.
+   * dialog, or else the window's content.
    */
   private layer(): Layer | undefined {
-    const dialog = this.dialog as { close?: () => void; closeCallback?: () => void } | null;
+    const dialog = this.dialog as object | null;
     if (!dialog) {
       return this.manager.root.layer ?? undefined;
     }
+    if (this.dialogLayer) {
+      return this.dialogLayer;
+    }
+    // A dialog that was not opened through the dialog services: its layer lives as long as its stacks.
     let layer = dialogLayers.get(dialog);
-    if (!layer) {
-      layer = this.manager.createLayer({
-        dismiss: () => (typeof dialog.close === 'function' ? dialog.close() : dialog.closeCallback?.()),
-      });
+    if (!layer || !this.manager.layers.includes(layer)) {
+      layer = this.manager.addLayer(false);
       dialogLayers.set(dialog, layer);
     }
     return layer;

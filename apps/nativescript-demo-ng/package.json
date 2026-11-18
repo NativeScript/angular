@@ -6,7 +6,7 @@
     "@nativescript/core": "file:../../node_modules/@nativescript/core"
   },
   "devDependencies": {
-    "@nativescript/android": "~9.0.0",
+    "@nativescript/android": "9.1.2-next.2026-11-18-44240952575",
     "@nativescript/ios": "~9.0.0",
     "@nativescript/tailwind": "^2.1.0",
     "@nativescript/unit-test-runner": "^4.0.0",

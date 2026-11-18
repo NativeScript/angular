@@ -139,7 +139,7 @@ Newest entries are at the bottom of each section.
 - **What:** `manager.back()` starts at the active stack and, if it has nothing to undo, goes to the stack hosting it, and so on. A stack's own `back()` does not bubble.
 - **Why:** design §7.5. Bubbling out of a tab pops the page that hosts the tabs, which destroys them; code that holds a specific stack should not trigger that by accident.
 - **Where:** `core/manager.ts`, `back`. `RouterExtensions.back()` without `relativeTo`, outside a page, uses it.
-- **Since D51:** at the root of a dialog's stacks it closes the dialog. Leaving the app from the window's root is still the platform's job.
+- **Since D51:** it stops at the root of the top layer; it never closes a dialog or reaches the layers under it. Leaving the app from the window's root is the platform's job.
 
 ### D37. An entry owns the stacks embedded in its page
 
@@ -349,10 +349,12 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **Where:** `page-stack-outlet.ts`, `followSelection`.
 - **Consequence to know:** the container is found when the outlet's frame is first loaded, so a tab whose content never loads is never selected through it.
 
-### D51. A back that names no stack closes a dialog at the root of its stacks
+### D51. Every open dialog is a layer; a back never closes one
 
-- **What:** `manager.back()` (and so `RouterExtensions.back()` outside a page) closes the dialog once neither its stack nor the stacks hosting it have anything to undo. A stack's own `back()`, and `RouterExtensions.back()` inside a page, do not.
-- **Where:** `core/manager.ts`, `back`; the outlet gives the dialog's layer a `dismiss` that closes the dialog.
+- **What (your answers, 2026-11-18):** a back that names no stack does nothing once the modal on top has nothing to go back to: closing stays the app's and the platform's job (not every modal can be closed, not every modal has navigation). Every dialog opened through `NativeDialogService` or the legacy `ModalDialogService` is a layer for as long as it is open, with or without outlets, so a back never reaches the stacks under it and those stacks count as covered (D46).
+- **What I chose within that:** the services create the layer when the dialog opens and remove it when it closes or fails to open, and give it to the dialog's outlets through `DIALOG_LAYER`. A layer created this way stays until it is removed, even with no stacks; one a stack creates for itself goes with its last stack. A dialog opened by other means (core `showModal` directly) is unknown to the router, unless it contains an outlet, which then gives it a layer that lives as long as its stacks.
+- **Where:** `core/manager.ts` (`createLayer`, `removeLayer`, `DIALOG_LAYER`, `back`); `cdk/dialog/dialog-services.ts`; `legacy/directives/dialogs.ts`; `page-stack-outlet.ts` (`layer`).
+- **Replaces:** the first version closed a dialog at the root of its stacks.
 
 ### D52. The navigation context guards can inject
 

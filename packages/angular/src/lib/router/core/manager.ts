@@ -1,4 +1,4 @@
-import { EnvironmentInjector } from '@angular/core';
+import { EnvironmentInjector, InjectionToken } from '@angular/core';
 import { ActivatedRoute, Event, Routes, ROUTES, UrlSerializer } from '@angular/router';
 import { Observable, Subject, Subscription } from 'rxjs';
 import { loadedRoutesOf, recoverRouterInternals, ROUTE_SETS, ROUTER_INTERNALS, RouterInternals } from './internals';
@@ -29,14 +29,10 @@ export interface StackOptions {
   layer?: Layer;
 }
 
-export interface LayerOptions {
-  /** Closes what shows the layer (a dialog), for a back that reaches the root of its stacks. */
-  dismiss?: () => void;
-}
-
 /**
  * Something shown over the rest: the window's content, a modal, an overlay. A layer shows one
- * stack, or several side by side when its content has tabs; one of them is the current one.
+ * stack, several side by side when its content has tabs, or none at all (a modal without
+ * navigation); one of its stacks is the current one.
  */
 export class Layer {
   /** The stacks shown directly in the layer, not inside a page. */
@@ -46,8 +42,13 @@ export class Layer {
 
   constructor(
     readonly id: string,
-    /** @internal */
-    readonly dismiss: (() => void) | null,
+    /**
+     * Created for something that is open whether or not it shows stacks, and removed when it
+     * closes; otherwise the layer goes away with its last stack.
+     *
+     * @internal
+     */
+    readonly explicit: boolean,
   ) {}
 
   /** The selected stack, else the first one that has an outlet. */
@@ -55,6 +56,9 @@ export class Layer {
     return this.selected ?? this.stacks.find((stack) => stack.hasOutlet) ?? this.stacks[0];
   }
 }
+
+/** The layer of the dialog an injector belongs to, provided by the dialog services. */
+export const DIALOG_LAYER = new InjectionToken<Layer>('NativeScript dialog layer');
 
 /** Owns every stack of the application. */
 export class NavigationManager {
@@ -105,9 +109,26 @@ export class NavigationManager {
     return this.order;
   }
 
-  /** A new layer, on top of the others. */
-  createLayer(options: LayerOptions = {}): Layer {
-    const layer = new Layer(`l${++this.layerIds}`, options.dismiss ?? null);
+  /**
+   * A new layer, on top of the others, for something presented over the rest (a modal), whether
+   * or not it will show navigation. It stays until {@link removeLayer}, and while it is there the
+   * stacks under it are covered and a back that names no stack does not reach them.
+   */
+  createLayer(): Layer {
+    return this.addLayer(true);
+  }
+
+  /** Takes a layer created with {@link createLayer} out of the order, when what it stands for closes. */
+  removeLayer(layer: Layer): void {
+    const index = this.order.indexOf(layer);
+    if (index >= 0) {
+      this.order.splice(index, 1);
+    }
+  }
+
+  /** @internal */
+  addLayer(explicit: boolean): Layer {
+    const layer = new Layer(`l${++this.layerIds}`, explicit);
     this.order.push(layer);
     return layer;
   }
@@ -142,7 +163,7 @@ export class NavigationManager {
 
   private get top(): Layer | undefined {
     for (let index = this.order.length - 1; index >= 0; index--) {
-      if (this.order[index].stacks.length > 0) {
+      if (this.order[index].explicit || this.order[index].stacks.length > 0) {
         return this.order[index];
       }
     }
@@ -177,23 +198,14 @@ export class NavigationManager {
 
   /**
    * A back that names no stack: undoes one step of the active stack, or of the closest stack
-   * hosting it that has something to undo. When nothing can be undone, the layer is dismissed if it
-   * can be (a modal closes); the window's content cannot.
+   * hosting it that has something to undo. It never reaches the stacks of another layer, and it
+   * does not close anything: closing a modal is up to the app and the platform.
    */
   back(): Promise<boolean> {
-    let stack = this.active;
-    for (; stack; stack = stack.parent ?? undefined) {
+    for (let stack = this.active; stack; stack = stack.parent ?? undefined) {
       if (stack.canGoBack()) {
         return stack.back();
       }
-      if (!stack.parent) {
-        break;
-      }
-    }
-    const dismiss = stack?.layer?.dismiss;
-    if (dismiss) {
-      dismiss();
-      return Promise.resolve(true);
     }
     return Promise.resolve(false);
   }
@@ -321,7 +333,7 @@ export class NavigationManager {
   }
 
   createStack(options: StackOptions): NavigationStack {
-    const layer = options.host ? undefined : (options.layer ?? this.createLayer());
+    const layer = options.host ? undefined : (options.layer ?? this.addLayer(false));
     const stack = new NavigationStack(this, `s${++this.stackIds}`, { ...options, layer });
     this.registered.set(
       stack,
@@ -348,8 +360,8 @@ export class NavigationManager {
         if (layer.selected === stack) {
           layer.selected = null;
         }
-        if (layer.stacks.length === 0) {
-          this.order.splice(this.order.indexOf(layer), 1);
+        if (layer.stacks.length === 0 && !layer.explicit) {
+          this.removeLayer(layer);
         }
       }
       if (this.rootStack === stack) {

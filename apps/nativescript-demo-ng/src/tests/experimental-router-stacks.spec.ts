@@ -108,6 +108,9 @@ class ChildThree extends TrackedPage {}
 @Component(simple('s1'))
 class SideOne extends TrackedPage {}
 
+@Component(simple('plain'))
+class PlainDialog {}
+
 const modalRoutes: Routes = [
   { path: 'm1', component: ModalOne },
   { path: 'm2', component: ModalTwo },
@@ -613,28 +616,48 @@ describe('experimental router stacks on Frames', () => {
   );
 
   it(
-    'closes a modal for a back that names no stack at the root of its stack',
+    'leaves a modal open for a back that names no stack at its root, with or without navigation in it',
     async () => {
       await setUp();
-      await start();
+      await start('/other');
+      expect(await router.navigateByUrl('/home')).toBe(true);
+      await root.whenSettled();
       const home = one(HomePage);
-      const dialog = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
-      await firstValueFrom(dialog.afterOpened());
+      const extensions = TestBed.inject(RouterExtensions);
+      // The replacement returns the navigation's promise; the legacy class declares `void`.
+      const back = () => extensions.back() as unknown as Promise<boolean>;
+
+      const routed = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
+      await firstValueFrom(routed.afterOpened());
       await waitUntil(() => childStack()?.entries.length === 1);
       const modal = childStack();
       await modal.whenSettled();
       expect(manager.layerOf(modal)).not.toBe(manager.layerOf(root));
       expect(manager.active).toBe(modal);
 
-      const extensions = TestBed.inject(RouterExtensions);
-      const closed = firstValueFrom(dialog.afterClosed());
-      // The replacement returns the navigation's promise; the legacy class declares `void`.
-      expect(await (extensions.back() as unknown as Promise<boolean>)).toBe(true);
-      await closed;
+      expect(await back()).toBe(false);
+      expect(manager.stacks.has(modal)).toBe(true);
+      expect(urls(root)).toEqual(['/other', '/home']);
+
+      const routedClosed = firstValueFrom(routed.afterClosed());
+      routed.close();
+      await routedClosed;
       await waitUntil(() => !manager.stacks.has(modal));
-      expect(layerRoots().length).toBe(1);
+      expect(manager.layers.length).toBe(1);
+
+      const plain = home.dialog.open(PlainDialog, { viewContainerRef: home.vcRef });
+      await firstValueFrom(plain.afterOpened());
+      expect(manager.layers.length).toBe(2);
+      expect(manager.isCovered(root)).toBe(true);
+      expect(manager.active).toBeUndefined();
+      expect(await back()).toBe(false);
+      expect(urls(root)).toEqual(['/other', '/home']);
+
+      const plainClosed = firstValueFrom(plain.afterClosed());
+      plain.close();
+      await plainClosed;
+      expect(manager.layers.length).toBe(1);
       expect(manager.active).toBe(root);
-      expect(urls(root)).toEqual(['/home']);
     },
     SPEC_TIMEOUT,
   );

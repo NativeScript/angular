@@ -39,8 +39,10 @@ Status key: **J** covered by a Jest spec with fake outlets · **D** covered by a
 | B5  | The same route set shown in two modals at once                                                  | Two independent stacks with the same name; navigating one does not affect the other                                   | J                             |
 | B6  | Modal opened while the root stack has a navigation pending                                      | The pending navigation completes on the root; the modal is unaffected                                                 | –                             |
 | B7  | Modal dismissed natively (swipe down on iOS)                                                    | Treated like a close: stack destroyed, no guards asked after the fact, a warning if it had `canDeactivate`            | –                             |
-| B8  | A back that names no stack at the root of a modal's stack                                       | Closes the modal; at the root of the window it does nothing                                                           | J D                           |
-| B9  | A back that names no stack at the root of a tab inside a modal                                  | Bubbles to the modal's page and pops it (destroying the tab); the next one closes the modal                           | J                             |
+| B8  | A back that names no stack at the root of a modal's stack                                       | Does nothing: the modal stays open and the stacks under it are untouched                                              | J                             |
+| B9  | A back that names no stack at the root of a tab inside a modal                                  | Bubbles to the modal's page and pops it (destroying the tab); the next one does nothing                               | J                             |
+| B10 | A modal without navigation                                                                      | It is a layer while it is open: no active stack, the stacks under it are covered, a back does nothing                 | J                             |
+| B11 | A modal's outlets go away before the modal closes                                               | The modal's layer stays until it closes                                                                               | J                             |
 
 ## C. Tabs and other embedded stacks
 
