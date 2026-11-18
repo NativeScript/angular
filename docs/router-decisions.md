@@ -354,6 +354,12 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **What:** `manager.back()` (and so `RouterExtensions.back()` outside a page) closes the dialog once neither its stack nor the stacks hosting it have anything to undo. A stack's own `back()`, and `RouterExtensions.back()` inside a page, do not.
 - **Where:** `core/manager.ts`, `back`; the outlet gives the dialog's layer a `dismiss` that closes the dialog.
 
+### D52. The navigation context guards can inject
+
+- **What (your Q6 answer, shape mine):** `inject(NavigationContext).current` inside a guard gives the stack, a trigger (`forward` for navigations through the router, `back` for the router going back, including undoing a step that stayed on the page, `native-back` for the platform asking at the start of a back press or gesture) and whether only a synchronous answer counts. Outside a guard run it is `null`.
+- **Where:** `core/context.ts`; set by `core/stack.ts` around the stock pipeline, `leaveTop` and `canNativePop`.
+- **Consequence to know:** the stock pipeline's other guards (`canActivate`, resolvers) of a forward navigation see `forward` too; there is no distinction per guard kind.
+
 ## Known gaps
 
 - **iOS: going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck.** A bug in `@nativescript/core` (`ui/page/index.ios`), still present on core `main`. `viewWillDisappear` records `_presentedViewController` whenever the page has a presented controller, meant for "this page disappears because it presented something". When the page instead disappears because the frame pushes another page over it while its modal is up, the flag is recorded anyway; when the frame later goes back to it, `viewDidAppear` sees the flag and skips `setCurrent` and the frame's queue, so the back never completes and every later navigation of that frame queues behind it. Fix proposed upstream in NativeScript/NativeScript#11648. The outlet has no clean way around it; the device spec for it is pending on iOS until that is released.

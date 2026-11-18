@@ -409,7 +409,7 @@ Not built yet, roughly in the order they matter:
 2. **Root-layout overlays calling `bringToFront`/`sendToBack`.** Tab views already select their stacks (D50).
 3. **Leaving the app from the window's root on a back that names no stack** (§7.5); closing a modal at its root is done (D51).
 4. **The aggregate root `Router` of §4** across layers that are not named (modals); routing child stacks through named outlets and the composite URL exist (D42–D45).
-5. **The guard context injectable** (§7.4) and a back-gesture hook on iOS (§11).
+5. **A back-gesture hook on iOS** (§11), so `canDeactivate` can refuse a swipe; the guard context injectable exists (D52).
 6. **Windows** and state restoration.
 
 ### Trying it

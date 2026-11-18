@@ -19,6 +19,7 @@ import {
 import { of } from 'rxjs';
 import { FakeHost } from '../testing/fake-host';
 import { createStackHarness, StackHarness } from '../testing/harness';
+import { GuardNavigation, NavigationContext } from './context';
 
 class PageA {}
 class PageB {}
@@ -808,6 +809,64 @@ describe('NavigationStack', () => {
 
       h.host.release();
       await h.stack.whenSettled();
+    });
+  });
+
+  describe('the navigation context guards can inject', () => {
+    const seen: Array<GuardNavigation | null> = [];
+    const recording: CanDeactivateFn<unknown> = () => {
+      seen.push(inject(NavigationContext).current);
+      return true;
+    };
+    const asked = () =>
+      seen.map((navigation) => navigation && { trigger: navigation.trigger, synchronous: navigation.synchronous });
+
+    beforeEach(() => (seen.length = 0));
+
+    it('tells forward navigations, router backs and native backs apart', async () => {
+      h = createStackHarness([
+        { path: 'a', component: PageA },
+        { path: 'b', component: PageB, canDeactivate: [recording] },
+        { path: 'c', component: PageC },
+      ]);
+      await h.stack.navigateByUrl('/a');
+      await h.stack.navigateByUrl('/b');
+
+      await h.stack.navigateByUrl('/c');
+      await h.stack.back();
+      await h.stack.back();
+      await h.stack.navigateByUrl('/b');
+      h.host.userBack();
+
+      expect(asked()).toEqual([
+        { trigger: 'forward', synchronous: false },
+        { trigger: 'back', synchronous: false },
+        { trigger: 'native-back', synchronous: true },
+      ]);
+      expect(seen.every((navigation) => navigation?.stack === h.stack)).toBe(true);
+      expect(h.stack.context.current).toBeNull();
+    });
+
+    it('reports undoing a step that stayed on the page as a back', async () => {
+      h = createStackHarness([
+        {
+          path: 'home',
+          component: Shell,
+          children: [
+            { path: 'one', component: PageA, canDeactivate: [recording] },
+            { path: 'two', component: PageB, canDeactivate: [recording] },
+          ],
+        },
+      ]);
+      await h.stack.navigateByUrl('/home/one');
+      await h.stack.navigateByUrl('/home/two');
+
+      await h.stack.back();
+
+      expect(asked()).toEqual([
+        { trigger: 'forward', synchronous: false },
+        { trigger: 'back', synchronous: false },
+      ]);
     });
   });
 

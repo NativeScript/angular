@@ -34,6 +34,7 @@ import {
   stateManagerOf,
   StockStateManager,
 } from './internals';
+import { GuardTrigger, NavigationContext } from './context';
 import { collectDeactivationChecks, runDeactivationChecks, samePage } from './leaving';
 import { composeOutlets, OutletPart, outletKey, splitOutlets } from './outlets';
 import type { Layer, NavigationManager, StackOptions } from './manager';
@@ -101,6 +102,8 @@ export class NavigationStack {
   readonly layer: Layer | null;
   readonly injector: EnvironmentInjector;
   readonly router: StackRouter;
+  /** What guards of this stack can inject to learn about the navigation they are asked about. */
+  readonly context = new NavigationContext(this);
 
   private readonly contexts: ChildrenOutletContexts;
   private readonly stateManager: StockStateManager;
@@ -162,6 +165,7 @@ export class NavigationStack {
         },
         ChildrenOutletContexts,
         { provide: UrlHandlingStrategy, useValue: new StackUrlHandlingStrategy() },
+        { provide: NavigationContext, useFactory: () => this.context },
         {
           provide: RouteReuseStrategy,
           useValue: new StackReuseStrategy({
@@ -341,12 +345,17 @@ export class NavigationStack {
 
     let answered = false;
     let result: GuardResult = true;
-    runDeactivationChecks(checks, removed.snapshot, destination.snapshot, this.injector)
-      .subscribe((value) => {
-        answered = true;
-        result = value;
-      })
-      .unsubscribe();
+    this.guarding('native-back', true);
+    try {
+      runDeactivationChecks(checks, removed.snapshot, destination.snapshot, this.injector)
+        .subscribe((value) => {
+          answered = true;
+          result = value;
+        })
+        .unsubscribe();
+    } finally {
+      this.guarding(null);
+    }
 
     if (!answered) {
       if (isDevMode()) {
@@ -436,6 +445,7 @@ export class NavigationStack {
         this.router.forward(this.forwardNow(parts));
       }
     } else if (event instanceof NavigationStart) {
+      this.guarding(this.undoRequested ? 'back' : 'forward');
       this.leaving?.cancel();
       this.inPlace = false;
       this.undoingStep = this.undoRequested ? event.id : null;
@@ -452,12 +462,15 @@ export class NavigationStack {
       const extras: StackNavigationExtras | undefined = this.router.currentNavigation()?.extras;
       this.inPlace = !!top && !extras?.clearHistory && samePage(event.state, top.snapshot);
     } else if (event instanceof NavigationEnd) {
+      this.guarding(null);
       this.router.forgetReturn();
       this.finish();
       this.manager.activated(this);
     } else if (event instanceof NavigationError) {
+      this.guarding(null);
       this.undoCommit();
     } else if (event instanceof NavigationCancel) {
+      this.guarding(null);
       this.undoCommit();
       if (
         this.options.required &&
@@ -661,10 +674,11 @@ export class NavigationStack {
     const checks = collectDeactivationChecks(removed.snapshot, destination.snapshot, this.contexts);
     let result: GuardResult = true;
     if (checks.length > 0) {
+      this.guarding('back', false);
       const answer = await Promise.race([
         firstValueFrom(runDeactivationChecks(checks, removed.snapshot, destination.snapshot, this.injector)),
         leaving.settled,
-      ]);
+      ]).finally(() => this.guarding(null));
       if (this.leaving === leaving) {
         this.leaving = null;
       }
@@ -695,6 +709,10 @@ export class NavigationStack {
     this.router.recordReturn(id, destination.url);
     this.router.emitStackEvent(new NavigationEnd(id, url, url));
     return true;
+  }
+
+  private guarding(trigger: GuardTrigger | null, synchronous = false): void {
+    this.context.navigation = trigger ? { stack: this, trigger, synchronous } : null;
   }
 
   private redirect(target: UrlTree | RedirectCommand): Promise<boolean> {

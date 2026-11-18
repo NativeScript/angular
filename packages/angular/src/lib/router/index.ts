@@ -9,6 +9,10 @@ export { Layer, NavigationManager } from './core/manager';
 /** @experimental */
 export { NavigationStack } from './core/stack';
 /** @experimental */
+export { NavigationContext } from './core/context';
+/** @experimental */
+export type { GuardNavigation, GuardTrigger } from './core/context';
+/** @experimental */
 export { StackEntry } from './core/model';
 /** @experimental */
 export type { NativeOperation, StackNavigationExtras, StackOutletHost, StackPresenter } from './core/model';
