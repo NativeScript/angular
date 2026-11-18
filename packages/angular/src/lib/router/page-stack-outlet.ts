@@ -209,6 +209,9 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    if (isAndroid) {
+      runPendingFragmentTransaction(this.frame);
+    }
     this.frame.off(Frame.navigatedToEvent, this.onFrameNavigatedTo);
     if (outlets.get(this.frame) === this) {
       outlets.delete(this.frame);
@@ -745,6 +748,29 @@ function withoutEmptyOutlets(routes: Routes): Routes {
     const { component: _standIn, ...rest } = route;
     return children ? { ...rest, children } : rest;
   });
+}
+
+/**
+ * On Android a frame shows a page through a fragment transaction that core commits asynchronously into
+ * the frame's own view. If the frame leaves the view tree before that transaction runs (a dialog
+ * closed right after it opened), the fragment manager later fails to find the container and the app
+ * crashes ("No view found for id"). Runs it while the frame is still attached.
+ */
+function runPendingFragmentTransaction(frame: Frame): void {
+  const fragment = (
+    frame as unknown as { _executingContext?: { entry?: { fragment?: androidx.fragment.app.Fragment } } }
+  )._executingContext?.entry?.fragment;
+  if (!fragment || fragment.isAdded()) {
+    return;
+  }
+  try {
+    const manager = fragment.getParentFragmentManager();
+    if (!manager.isDestroyed()) {
+      manager.executePendingTransactions();
+    }
+  } catch {
+    // Not associated with a manager yet, or the manager is busy: nothing can be run now.
+  }
 }
 
 function isInside(view: View, ancestor: View): boolean {

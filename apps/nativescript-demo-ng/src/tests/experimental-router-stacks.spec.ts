@@ -926,6 +926,43 @@ describe('experimental router stacks on Frames', () => {
       );
 
       it(
+        'survives modals closed before their frame has shown its first page',
+        async () => {
+          await setUp();
+          await start();
+          const home = one(HomePage);
+
+          const single = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
+          await firstValueFrom(single.afterOpened());
+          const singleStack = manager.layers[1];
+          const singleClosed = firstValueFrom(single.afterClosed());
+          single.close();
+          await singleClosed;
+          await waitUntil(() => !manager.stacks.has(singleStack));
+
+          const first = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
+          await firstValueFrom(first.afterOpened());
+          const second = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
+          await firstValueFrom(second.afterOpened());
+          const [firstStack, secondStack] = manager.layers.slice(1);
+          const firstClosed = firstValueFrom(first.afterClosed());
+          first.close();
+          await firstClosed;
+          expect(manager.layers).toEqual([root, secondStack]);
+          const secondClosed = firstValueFrom(second.afterClosed());
+          second.close();
+          await secondClosed;
+          await waitUntil(() => !manager.stacks.has(firstStack) && !manager.stacks.has(secondStack));
+          await pause(1000);
+
+          expect(manager.layers).toEqual([root]);
+          expect(manager.active).toBe(root);
+          expect(urls(root)).toEqual(['/home']);
+        },
+        SPEC_TIMEOUT,
+      );
+
+      it(
         'follows two modals closed out of order',
         async () => {
           await setUp();
@@ -936,7 +973,6 @@ describe('experimental router stacks on Frames', () => {
           await waitUntil(() => manager.layers.length === 2);
           const firstStack = manager.layers[1];
           await firstStack.whenSettled();
-          // Closing a modal on Android before its frame has shown its first page is not covered here.
           const [firstM1] = live(ModalOne);
           await settledFrame(firstM1.frame, firstM1.page);
           const second = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
