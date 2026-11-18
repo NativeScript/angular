@@ -37,7 +37,7 @@ import {
   StackEntry,
 } from '@nativescript/angular';
 import { TRANSITION_TIMEOUT_MS } from '@nativescript/angular/lib/router/page-stack-outlet';
-import { Application, Frame, isAndroid, NavigationEntry, Page, View } from '@nativescript/core';
+import { Application, Frame, isAndroid, NavigationEntry, Page, TabView, View } from '@nativescript/core';
 import { filter, firstValueFrom } from 'rxjs';
 import { closeRemainingModals, topRootModalView, waitUntil } from './test-utils.spec';
 
@@ -158,6 +158,23 @@ class FeedHostPage extends TrackedPage {
   @ViewChild(PageStackOutlet, { read: ElementRef, static: true }) nested: ElementRef<Frame>;
 }
 
+@Component({
+  template: `<TabView #tabs selectedIndex="0">
+    <GridLayout *tabItem="{ title: 'One' }"
+      ><page-router-outlet [routes]="routes" initialUrl="c1"></page-router-outlet
+    ></GridLayout>
+    <GridLayout *tabItem="{ title: 'Two' }"
+      ><page-router-outlet [routes]="routes" initialUrl="c2"></page-router-outlet
+    ></GridLayout>
+  </TabView>`,
+  imports: [NativeScriptCommonModule, PageStackOutlet],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+class TabViewPage extends TrackedPage {
+  readonly routes = childRoutes;
+  @ViewChild('tabs', { read: ElementRef, static: true }) tabs: ElementRef<TabView>;
+}
+
 @Component(simple('item'))
 class ItemPage extends TrackedPage {
   @Input() id: string;
@@ -190,6 +207,7 @@ const routes: Routes = [
   { path: 'cover', component: CoverPage },
   { path: 'tabs', component: TabsHostPage },
   { path: 'side-host', component: SideHostPage },
+  { path: 'tabview', component: TabViewPage },
   {
     path: 'feed-host',
     component: FeedHostPage,
@@ -226,6 +244,8 @@ describe('experimental router stacks on Frames', () => {
     stack.entries.map((entry) => created.find((page) => page.entry === entry && !page.destroyed)?.page);
   const urls = (stack: NavigationStack) => stack.entries.map((entry) => stack.router.serializeUrl(entry.url));
   const childStack = () => [...manager.stacks].find((stack) => stack !== root);
+  /** The first stack of each layer, bottom first. */
+  const layerRoots = () => manager.layers.map((layer) => layer.stacks[0]);
   const navigationEntries = (target: Frame): NavigationEntry[] => [
     ...target.backStack.map((entry) => entry.entry),
     target.currentEntry,
@@ -315,7 +335,7 @@ describe('experimental router stacks on Frames', () => {
       expect(router.url).toBe('/other');
       // The modal is a layer of its own, and navigating underneath it does not bring the root to the top.
       expect(modal.host).toBeNull();
-      expect(manager.layers).toEqual([root, modal]);
+      expect(layerRoots()).toEqual([root, modal]);
       expect(manager.active).toBe(modal);
       expect(urls(modal)).toEqual(['/m1', '/m2', '/m3']);
 
@@ -332,7 +352,7 @@ describe('experimental router stacks on Frames', () => {
       await closed;
       await waitUntil(() => m1.destroyed && m2.destroyed);
       expect(manager.stacks.has(modal)).toBe(false);
-      expect(manager.layers).toEqual([root]);
+      expect(layerRoots()).toEqual([root]);
       expect(manager.active).toBe(root);
       expect(urls(root)).toEqual(['/home', '/other']);
       // A push under a presented modal finishes natively once the modal is gone.
@@ -354,7 +374,7 @@ describe('experimental router stacks on Frames', () => {
       // Declared in a page of the root stack, so embedded in it and not a layer.
       expect(side.host).toBe(root.top);
       expect(side.parent).toBe(root);
-      expect(manager.layers).toEqual([root]);
+      expect(layerRoots()).toEqual([root]);
       expect(manager.active).toBe(side);
       const s1 = one(SideOne);
       await settledFrame(host.nested.nativeElement, s1.page);
@@ -557,6 +577,64 @@ describe('experimental router stacks on Frames', () => {
       await root.whenSettled();
       await settledFrame(frame, one(OtherPage).page);
       expect(pagesOf(frame)).toEqual(entryPages(root));
+    },
+    SPEC_TIMEOUT,
+  );
+
+  it(
+    'makes the stack of the selected tab the active one, so a back that names no stack goes there',
+    async () => {
+      await setUp();
+      await start('/tabview');
+      const host = one(TabViewPage);
+      const tabsOf = () => [...manager.stacks].filter((stack) => stack.host === root.top);
+      await waitUntil(() => tabsOf().length === 2 && tabsOf().every((stack) => stack.entries.length === 1));
+      const [first, second] = tabsOf();
+      await waitUntil(() => manager.active === first);
+
+      host.tabs.nativeElement.selectedIndex = 1;
+      await waitUntil(() => manager.active === second);
+      expect(await second.navigateByUrl('/c3')).toBe(true);
+      await second.whenSettled();
+
+      const extensions = TestBed.inject(RouterExtensions);
+      // The replacement returns the navigation's promise; the legacy class declares `void`.
+      expect(await (extensions.back() as unknown as Promise<boolean>)).toBe(true);
+      await second.whenSettled();
+      expect(urls(second)).toEqual(['/c2']);
+      expect(urls(first)).toEqual(['/c1']);
+      expect(urls(root)).toEqual(['/tabview']);
+
+      host.tabs.nativeElement.selectedIndex = 0;
+      await waitUntil(() => manager.active === first);
+      expect(layerRoots().length).toBe(1);
+    },
+    SPEC_TIMEOUT,
+  );
+
+  it(
+    'closes a modal for a back that names no stack at the root of its stack',
+    async () => {
+      await setUp();
+      await start();
+      const home = one(HomePage);
+      const dialog = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
+      await firstValueFrom(dialog.afterOpened());
+      await waitUntil(() => childStack()?.entries.length === 1);
+      const modal = childStack();
+      await modal.whenSettled();
+      expect(manager.layerOf(modal)).not.toBe(manager.layerOf(root));
+      expect(manager.active).toBe(modal);
+
+      const extensions = TestBed.inject(RouterExtensions);
+      const closed = firstValueFrom(dialog.afterClosed());
+      // The replacement returns the navigation's promise; the legacy class declares `void`.
+      expect(await (extensions.back() as unknown as Promise<boolean>)).toBe(true);
+      await closed;
+      await waitUntil(() => !manager.stacks.has(modal));
+      expect(layerRoots().length).toBe(1);
+      expect(manager.active).toBe(root);
+      expect(urls(root)).toEqual(['/home']);
     },
     SPEC_TIMEOUT,
   );
@@ -852,7 +930,7 @@ describe('experimental router stacks on Frames', () => {
           pressBackInDialog(topRootModalView());
           await closed;
           await waitUntil(() => !manager.stacks.has(modal));
-          expect(manager.layers).toEqual([root]);
+          expect(layerRoots()).toEqual([root]);
           expect(urls(root)).toEqual(['/home']);
         },
         SPEC_TIMEOUT,
@@ -934,7 +1012,7 @@ describe('experimental router stacks on Frames', () => {
 
           const single = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
           await firstValueFrom(single.afterOpened());
-          const singleStack = manager.layers[1];
+          const singleStack = layerRoots()[1];
           const singleClosed = firstValueFrom(single.afterClosed());
           single.close();
           await singleClosed;
@@ -944,18 +1022,18 @@ describe('experimental router stacks on Frames', () => {
           await firstValueFrom(first.afterOpened());
           const second = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
           await firstValueFrom(second.afterOpened());
-          const [firstStack, secondStack] = manager.layers.slice(1);
+          const [firstStack, secondStack] = layerRoots().slice(1);
           const firstClosed = firstValueFrom(first.afterClosed());
           first.close();
           await firstClosed;
-          expect(manager.layers).toEqual([root, secondStack]);
+          expect(layerRoots()).toEqual([root, secondStack]);
           const secondClosed = firstValueFrom(second.afterClosed());
           second.close();
           await secondClosed;
           await waitUntil(() => !manager.stacks.has(firstStack) && !manager.stacks.has(secondStack));
           await pause(1000);
 
-          expect(manager.layers).toEqual([root]);
+          expect(layerRoots()).toEqual([root]);
           expect(manager.active).toBe(root);
           expect(urls(root)).toEqual(['/home']);
         },
@@ -970,15 +1048,15 @@ describe('experimental router stacks on Frames', () => {
           const home = one(HomePage);
           const first = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
           await firstValueFrom(first.afterOpened());
-          await waitUntil(() => manager.layers.length === 2);
-          const firstStack = manager.layers[1];
+          await waitUntil(() => layerRoots().length === 2);
+          const firstStack = layerRoots()[1];
           await firstStack.whenSettled();
           const [firstM1] = live(ModalOne);
           await settledFrame(firstM1.frame, firstM1.page);
           const second = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
           await firstValueFrom(second.afterOpened());
-          await waitUntil(() => manager.layers.length === 3);
-          const secondStack = manager.layers[2];
+          await waitUntil(() => layerRoots().length === 3);
+          const secondStack = layerRoots()[2];
           await secondStack.whenSettled();
           const secondM1 = live(ModalOne).find((page) => page !== firstM1);
           await settledFrame(secondM1.frame, secondM1.page);
@@ -990,7 +1068,7 @@ describe('experimental router stacks on Frames', () => {
           await waitUntil(() => !manager.stacks.has(firstStack));
 
           expect(topRootModalView()?.isLoaded).toBe(true);
-          expect(manager.layers).toEqual([root, secondStack]);
+          expect(layerRoots()).toEqual([root, secondStack]);
           expect(manager.active).toBe(secondStack);
           expect(urls(secondStack)).toEqual(['/m1']);
 
@@ -998,7 +1076,7 @@ describe('experimental router stacks on Frames', () => {
           second.close();
           await secondClosed;
           await waitUntil(() => !manager.stacks.has(secondStack));
-          expect(manager.layers).toEqual([root]);
+          expect(layerRoots()).toEqual([root]);
           expect(manager.active).toBe(root);
         },
         SPEC_TIMEOUT,

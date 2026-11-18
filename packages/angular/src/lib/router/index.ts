@@ -5,10 +5,12 @@ export { provideRouteSet } from './core/provide';
 /** @experimental */
 export { PageStackOutlet } from './page-stack-outlet';
 /** @experimental */
-export { NavigationManager } from './core/manager';
+export { Layer, NavigationManager } from './core/manager';
 /** @experimental */
 export { NavigationStack } from './core/stack';
 /** @experimental */
 export { StackEntry } from './core/model';
 /** @experimental */
 export type { NativeOperation, StackNavigationExtras, StackOutletHost, StackPresenter } from './core/model';
+/** @experimental */
+export type { LayerOptions, StackOptions } from './core/manager';

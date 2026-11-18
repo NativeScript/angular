@@ -132,14 +132,14 @@ Newest entries are at the bottom of each section.
   - when a page shows several embedded stacks and none was selected with `manager.select`, the one created first counts as selected;
   - `manager.find(name)` returns the stack of that name that navigated or got an outlet most recently, on screen or not (your Q2 answer), for code that has to reach a stack it is not inside of, such as scenario C8.
 - **Where:** `core/manager.ts` (`layers`, `active`, `select`, `bringToFront`, `sendToBack`, `find`).
-- **Not wired yet:** nothing calls `select` or the reordering methods. Tab views and root-layout overlays have to; until then tabs behave as "first one is selected".
+- **Wired since (D49, D50):** tab views drive `select`; nothing calls the reordering methods yet (root-layout overlays have to).
 
 ### D36. A back that names no stack bubbles
 
 - **What:** `manager.back()` starts at the active stack and, if it has nothing to undo, goes to the stack hosting it, and so on. A stack's own `back()` does not bubble.
 - **Why:** design §7.5. Bubbling out of a tab pops the page that hosts the tabs, which destroys them; code that holds a specific stack should not trigger that by accident.
 - **Where:** `core/manager.ts`, `back`. `RouterExtensions.back()` without `relativeTo`, outside a page, uses it.
-- **Not done:** the rest of §7.5 (a modal's root closing the modal; leaving the app from the window's root).
+- **Since D51:** at the root of a dialog's stacks it closes the dialog. Leaving the app from the window's root is still the platform's job.
 
 ### D37. An entry owns the stacks embedded in its page
 
@@ -248,7 +248,7 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **What:** an outlet inside a page creates a stack embedded in that page's entry. If a dialog sits between the outlet and that page, the stack is the dialog's own layer instead. The outlet tells by comparing the dialog it can inject (`NativeDialogRef` or legacy's `ModalDialogParams`) with the one its hosting stack was created under.
 - **Why:** a dialog opened from a page still sees that page's injector, so "is there a hosting page" alone would make every modal look like a tab.
 - **Where:** `page-stack-outlet.ts`, `ngOnInit` (`presentedBy`).
-- **Consequence to know:** an overlay shown by other means (a root layout) from inside a page is classified as embedded in that page. It needs an explicit input, which does not exist yet.
+- **Consequence to know:** an overlay shown by other means (a root layout) from inside a page is classified as embedded in that page. It needs an explicit input, which does not exist yet. Outlets that are in neither a page nor a dialog join the window's layer (D50).
 
 ### D46. A stack under another layer counts as off screen
 
@@ -334,6 +334,25 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 ## Your answers still to act on
 
 - **`clearHistory` (2026-11-18):** to be decided later; your expectation is "fully navigate, then drop the history of the frame; if the navigation fails, the stack is not cleared". That is what happens today (D14), except that the page shown before is destroyed during activation and recreated if activation fails.
+
+### D49. A layer can show several stacks; a dialog is one layer
+
+- **What:** a layer is an object (`Layer`) holding the stacks shown directly in it, not inside a page. All the outlets of one dialog share its layer (tabs in a modal), and outlets in neither a page nor a dialog join the window's layer next to the root stack (tabs in the app component, as the legacy tabs template has them). A layer's current stack is its selected one, else the first that has an outlet.
+- **Why:** with one layer per stack, three tabs in the app component were three layers, and the last one created was always "on top".
+- **Where:** `core/manager.ts` (`Layer`, `createLayer`, `layerOf`, `layers`, `active`); `page-stack-outlet.ts` (`layer`).
+- **API change:** `manager.layers` now returns `Layer` objects; `bringToFront`/`sendToBack` take a layer or a stack.
+
+### D50. Tab views select the stack of their selected item
+
+- **What:** an outlet inside an item of a tab view calls `manager.select` for its stack whenever that item is selected. "Tab view" is anything with a numeric `selectedIndex`, an `items` array whose entry (or its `view`/`content`) contains the outlet, and a `selectedIndexChanged` event: core's `TabView` and the community bottom navigation and tabs.
+- **Why:** you said the app or plugins decide what is selected (Q9); this covers the containers apps already use without asking each to integrate. Anything else calls `NavigationManager.select` itself.
+- **Where:** `page-stack-outlet.ts`, `followSelection`.
+- **Consequence to know:** the container is found when the outlet's frame is first loaded, so a tab whose content never loads is never selected through it.
+
+### D51. A back that names no stack closes a dialog at the root of its stacks
+
+- **What:** `manager.back()` (and so `RouterExtensions.back()` outside a page) closes the dialog once neither its stack nor the stacks hosting it have anything to undo. A stack's own `back()`, and `RouterExtensions.back()` inside a page, do not.
+- **Where:** `core/manager.ts`, `back`; the outlet gives the dialog's layer a `dismiss` that closes the dialog.
 
 ## Known gaps
 

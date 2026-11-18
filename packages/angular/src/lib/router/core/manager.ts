@@ -19,10 +19,41 @@ export interface StackOptions {
   required?: boolean;
   /**
    * The entry whose page shows this stack (a tab, a nested frame). The stack is then embedded: it
-   * is reachable only while that entry is on top, and it is destroyed with it. Without a host the
-   * stack is the root of a layer of its own (the window's content, a modal, an overlay).
+   * is reachable only while that entry is on top, and it is destroyed with it.
    */
   host?: StackEntry;
+  /**
+   * For a stack that is not embedded: the layer it is shown in, next to the other stacks of that
+   * layer (tabs in the window's content, or in a modal). Without one it gets a layer of its own.
+   */
+  layer?: Layer;
+}
+
+export interface LayerOptions {
+  /** Closes what shows the layer (a dialog), for a back that reaches the root of its stacks. */
+  dismiss?: () => void;
+}
+
+/**
+ * Something shown over the rest: the window's content, a modal, an overlay. A layer shows one
+ * stack, or several side by side when its content has tabs; one of them is the current one.
+ */
+export class Layer {
+  /** The stacks shown directly in the layer, not inside a page. */
+  readonly stacks: NavigationStack[] = [];
+  /** @internal */
+  selected: NavigationStack | null = null;
+
+  constructor(
+    readonly id: string,
+    /** @internal */
+    readonly dismiss: (() => void) | null,
+  ) {}
+
+  /** The selected stack, else the first one that has an outlet. */
+  get current(): NavigationStack | undefined {
+    return this.selected ?? this.stacks.find((stack) => stack.hasOutlet) ?? this.stacks[0];
+  }
 }
 
 /** Owns every stack of the application. */
@@ -39,12 +70,13 @@ export class NavigationManager {
   private readonly registered = new Map<NavigationStack, Subscription>();
   /** Stacks in the order they last navigated or got an outlet, most recent last. */
   private readonly activity: NavigationStack[] = [];
-  /** Roots of the layers, bottom first. */
-  private readonly order: NavigationStack[] = [];
+  /** Bottom first. */
+  private readonly order: Layer[] = [];
   private rootStack: NavigationStack | undefined;
   private recovered: RouterInternals | undefined;
   private entryIds = 0;
   private stackIds = 0;
+  private layerIds = 0;
 
   /** @param injector the application's root injector; every stack's injector is a child of it. */
   constructor(readonly injector: EnvironmentInjector) {
@@ -61,23 +93,39 @@ export class NavigationManager {
   }
 
   /**
-   * The roots of the layers, bottom first: the window's content, then whatever is presented over
-   * it. The order is not a nest: a layer can leave from anywhere in it, and {@link bringToFront}
-   * and {@link sendToBack} change it.
+   * The layers, bottom first: the window's content, then whatever is presented over it. The order
+   * is not a nest: a layer can leave from anywhere in it, and {@link bringToFront} and
+   * {@link sendToBack} change it.
    */
-  get layers(): readonly NavigationStack[] {
+  get layers(): readonly Layer[] {
     return this.order;
   }
 
+  /** A new layer, on top of the others. */
+  createLayer(options: LayerOptions = {}): Layer {
+    const layer = new Layer(`l${++this.layerIds}`, options.dismiss ?? null);
+    this.order.push(layer);
+    return layer;
+  }
+
+  /** The layer `stack` is shown in, through the pages hosting it if it is embedded. */
+  layerOf(stack: NavigationStack): Layer | undefined {
+    let root = stack;
+    while (root.parent) {
+      root = root.parent;
+    }
+    return root.layer ?? undefined;
+  }
+
   /**
-   * The stack the user is looking at, found by position: the top layer, then the selected embedded
-   * stack of each stack's top entry, down to the innermost. Navigating a stack never changes it;
-   * presenting, dismissing, reordering and selecting do.
+   * The stack the user is looking at, found by position: the current stack of the top layer, then
+   * the selected embedded stack of each stack's top entry, down to the innermost. Navigating a
+   * stack never changes it; presenting, dismissing, reordering and selecting do.
    *
    * It is where a back that names no stack goes.
    */
   get active(): NavigationStack | undefined {
-    let stack = this.order[this.order.length - 1];
+    let stack = this.top?.current;
     for (;;) {
       const top = stack?.top;
       const next = top ? (top.selected ?? top.embedded[0]) : undefined;
@@ -88,35 +136,60 @@ export class NavigationManager {
     }
   }
 
-  /** Moves the layer `stack` belongs to above every other layer. */
-  bringToFront(stack: NavigationStack): void {
-    this.reorder(stack, this.order.length);
+  private get top(): Layer | undefined {
+    for (let index = this.order.length - 1; index >= 0; index--) {
+      if (this.order[index].stacks.length > 0) {
+        return this.order[index];
+      }
+    }
+    return undefined;
   }
 
-  /** Moves the layer `stack` belongs to below every other layer. */
-  sendToBack(stack: NavigationStack): void {
-    this.reorder(stack, 0);
+  /** Moves a layer, or the layer a stack is shown in, above every other layer. */
+  bringToFront(target: Layer | NavigationStack): void {
+    this.reorder(target, this.order.length);
+  }
+
+  /** Moves a layer, or the layer a stack is shown in, below every other layer. */
+  sendToBack(target: Layer | NavigationStack): void {
+    this.reorder(target, 0);
   }
 
   /**
-   * Makes an embedded stack the one the user is looking at among those its page shows (a tab was
-   * selected). Its layer stays where it is: a tab selected underneath a modal is not on top.
+   * Makes `stack` the one the user is looking at among the stacks next to it (a tab was selected):
+   * those of its hosting page, or those of its layer. Its layer stays where it is: a tab selected
+   * underneath a modal is not on top.
    */
   select(stack: NavigationStack): void {
-    if (stack.host && this.registered.has(stack)) {
+    if (!this.registered.has(stack)) {
+      return;
+    }
+    if (stack.host) {
       stack.host.selected = stack;
+    } else if (stack.layer) {
+      stack.layer.selected = stack;
     }
   }
 
   /**
    * A back that names no stack: undoes one step of the active stack, or of the closest stack
-   * hosting it that has something to undo.
+   * hosting it that has something to undo. When nothing can be undone, the layer is dismissed if it
+   * can be (a modal closes); the window's content cannot.
    */
   back(): Promise<boolean> {
-    for (let stack = this.active; stack; stack = stack.parent ?? undefined) {
+    let stack = this.active;
+    for (; stack; stack = stack.parent ?? undefined) {
       if (stack.canGoBack()) {
         return stack.back();
       }
+      if (!stack.parent) {
+        break;
+      }
+    }
+    const dismiss = stack?.layer?.dismiss;
+    if (dismiss) {
+      dismiss();
+      return Promise.resolve(true);
     }
     return Promise.resolve(false);
   }
@@ -131,15 +204,12 @@ export class NavigationManager {
     return [...this.registered.keys()].reverse().find((stack) => stack.name === name);
   }
 
-  private reorder(stack: NavigationStack, index: number): void {
-    let root = stack;
-    while (root.parent) {
-      root = root.parent;
-    }
-    const current = this.order.indexOf(root);
-    if (current >= 0) {
+  private reorder(target: Layer | NavigationStack, index: number): void {
+    const layer = target instanceof Layer ? target : this.layerOf(target);
+    const current = layer ? this.order.indexOf(layer) : -1;
+    if (layer && current >= 0) {
       this.order.splice(current, 1);
-      this.order.splice(Math.min(index, this.order.length), 0, root);
+      this.order.splice(Math.min(index, this.order.length), 0, layer);
     }
   }
 
@@ -183,12 +253,14 @@ export class NavigationManager {
    * until that layer goes away.
    */
   isCovered(stack: NavigationStack): boolean {
-    let root = stack;
-    while (root.parent) {
-      root = root.parent;
-    }
-    const index = this.order.indexOf(root);
-    return index >= 0 && index < this.order.length - 1;
+    const layer = this.layerOf(stack);
+    const top = this.top;
+    return !!layer && !!top && layer !== top && this.order.indexOf(layer) < this.order.indexOf(top);
+  }
+
+  /** The stacks shown directly in a layer, not inside a page, of every layer. */
+  get layerStacks(): NavigationStack[] {
+    return this.order.flatMap((layer) => layer.stacks);
   }
 
   /** @internal */
@@ -245,14 +317,13 @@ export class NavigationManager {
   }
 
   createStack(options: StackOptions): NavigationStack {
-    const stack = new NavigationStack(this, `s${++this.stackIds}`, options);
+    const layer = options.host ? undefined : (options.layer ?? this.createLayer());
+    const stack = new NavigationStack(this, `s${++this.stackIds}`, { ...options, layer });
     this.registered.set(
       stack,
       stack.events.subscribe((event) => this.eventsSubject.next(event)),
     );
-    if (!stack.host) {
-      this.order.push(stack);
-    }
+    layer?.stacks.push(stack);
     return stack;
   }
 
@@ -264,9 +335,18 @@ export class NavigationManager {
       if (index >= 0) {
         this.activity.splice(index, 1);
       }
-      const layer = this.order.indexOf(stack);
-      if (layer >= 0) {
-        this.order.splice(layer, 1);
+      const layer = stack.layer;
+      if (layer) {
+        const index = layer.stacks.indexOf(stack);
+        if (index >= 0) {
+          layer.stacks.splice(index, 1);
+        }
+        if (layer.selected === stack) {
+          layer.selected = null;
+        }
+        if (layer.stacks.length === 0) {
+          this.order.splice(this.order.indexOf(layer), 1);
+        }
       }
       if (this.rootStack === stack) {
         this.rootStack = undefined;

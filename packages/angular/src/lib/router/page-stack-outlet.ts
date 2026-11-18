@@ -42,10 +42,12 @@ import { INPUT_BINDER } from '../legacy/router/router-component-input-binder';
 import { RouterExtensions } from '../legacy/router/router-extensions';
 import { PAGE_FACTORY, PageFactory } from '../tokens';
 import { ViewUtil } from '../view-util';
-import { NavigationManager } from './core/manager';
+import { Layer, NavigationManager } from './core/manager';
 import { NativeOperation, StackEntry, StackOutletHost } from './core/model';
 import { NavigationStack } from './core/stack';
 import { StackRouterExtensions } from './router-extensions';
+
+const SELECTED_INDEX_CHANGED = 'selectedIndexChanged';
 
 if (!isKnownView('page-router-outlet')) {
   registerElement('page-router-outlet', () => Frame);
@@ -63,6 +65,15 @@ const outlets = new WeakMap<Frame, PageStackOutlet>();
 
 /** The dialog each stack is shown in; absent or `null` for the window's own content. */
 const presentedBy = new WeakMap<NavigationStack, unknown>();
+
+/** The layer of each dialog, shared by all the outlets the dialog shows (tabs in a modal). */
+const dialogLayers = new WeakMap<object, Layer>();
+
+/** What tab views and similar containers have in common: items, one of them selected. */
+interface ItemSelector extends View {
+  selectedIndex: number;
+  items: unknown[];
+}
 
 /** A page created for one entry of the stack, and what it takes to tear it down. */
 interface PageRecord {
@@ -194,12 +205,21 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
             'Bind them with [routes], or give the outlet a name and register its routes with provideRouteSet(name, routes) or declare them in the root routes with outlet: name.',
         );
       }
-      this.stack = this.manager.createStack({ routes, name: name ?? undefined, host });
+      this.stack = this.manager.createStack({
+        routes,
+        name: name ?? undefined,
+        host,
+        layer: host ? undefined : this.layer(),
+      });
       this.ownsStack = true;
     }
     presentedBy.set(this.stack, this.dialog);
     this.contexts = this.stack.injector.get(ChildrenOutletContexts);
     this.stack.attachOutlet(this);
+    this.frame.on(View.loadedEvent, this.followSelection);
+    if (this.frame.isLoaded) {
+      this.followSelection();
+    }
     if (this.ownsStack) {
       this.stack.start(this.initialUrl).catch((error) => {
         console.error(`NativeScript router: the initial navigation of stack '${this.stack?.id}' failed.`, error);
@@ -213,6 +233,9 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
       runPendingFragmentTransaction(this.frame);
     }
     this.frame.off(Frame.navigatedToEvent, this.onFrameNavigatedTo);
+    this.frame.off(View.loadedEvent, this.followSelection);
+    this.selection?.selector.off(SELECTED_INDEX_CHANGED, this.onSelectedIndexChanged);
+    this.selection = null;
     if (outlets.get(this.frame) === this) {
       outlets.delete(this.frame);
     }
@@ -643,6 +666,62 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
    * were removed natively. Pops the router performed itself find nothing to report, because the
    * stack has already dropped those entries.
    */
+  /**
+   * The layer for a stack that is not in a page: the dialog's, shared by every outlet of that
+   * dialog, or else the window's content. A back at the root of a dialog's stacks closes it.
+   */
+  private layer(): Layer | undefined {
+    const dialog = this.dialog as { close?: () => void; closeCallback?: () => void } | null;
+    if (!dialog) {
+      return this.manager.root.layer ?? undefined;
+    }
+    let layer = dialogLayers.get(dialog);
+    if (!layer) {
+      layer = this.manager.createLayer({
+        dismiss: () => (typeof dialog.close === 'function' ? dialog.close() : dialog.closeCallback?.()),
+      });
+      dialogLayers.set(dialog, layer);
+    }
+    return layer;
+  }
+
+  /** The tab view (or similar container) this outlet is in, and the index of its item. */
+  private selection: { selector: ItemSelector; index: number } | null = null;
+
+  /**
+   * An outlet inside an item of a tab view makes its stack the selected one whenever that item is.
+   * Looked up once the frame is loaded, when its parents are known.
+   */
+  private readonly followSelection = () => {
+    if (this.selection || !this.stack) {
+      return;
+    }
+    let child: View = this.frame;
+    for (let current = this.frame.parent as View | null; current; child = current, current = current.parent as View) {
+      const candidate = current as Partial<ItemSelector>;
+      if (typeof candidate.selectedIndex !== 'number' || !Array.isArray(candidate.items)) {
+        continue;
+      }
+      const index = candidate.items.findIndex((item) => {
+        const holder = item as { view?: View; content?: View } | null;
+        return item === child || holder?.view === child || holder?.content === child;
+      });
+      if (index >= 0) {
+        this.selection = { selector: current as ItemSelector, index };
+        current.on(SELECTED_INDEX_CHANGED, this.onSelectedIndexChanged);
+        this.onSelectedIndexChanged();
+        return;
+      }
+    }
+  };
+
+  private readonly onSelectedIndexChanged = () => {
+    const stack = this.stack;
+    if (!this.destroyed && stack && this.selection && this.selection.selector.selectedIndex === this.selection.index) {
+      this.ngZone.run(() => this.manager.select(stack));
+    }
+  };
+
   private readonly onFrameNavigatedTo = () => {
     const stack = this.stack;
     if (this.destroyed || !stack) {

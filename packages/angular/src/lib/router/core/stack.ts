@@ -36,7 +36,7 @@ import {
 } from './internals';
 import { collectDeactivationChecks, runDeactivationChecks, samePage } from './leaving';
 import { composeOutlets, OutletPart, outletKey, splitOutlets } from './outlets';
-import type { NavigationManager, StackOptions } from './manager';
+import type { Layer, NavigationManager, StackOptions } from './manager';
 import {
   EntryStep,
   NativeOperation,
@@ -97,6 +97,8 @@ export class NavigationStack {
   readonly host: StackEntry | null;
   /** The stack {@link host} belongs to. */
   readonly parent: NavigationStack | null;
+  /** The layer the stack is shown in directly, or `null` when it is embedded in a page. */
+  readonly layer: Layer | null;
   readonly injector: EnvironmentInjector;
   readonly router: StackRouter;
 
@@ -131,6 +133,7 @@ export class NavigationStack {
     this.name = options.name ?? null;
     this.host = options.host ?? null;
     this.parent = this.host?.stack ?? null;
+    this.layer = this.host ? null : (options.layer ?? null);
     this.host?.embedded.push(this);
     if (options.presenter) {
       this.presentWith(options.presenter);
@@ -191,9 +194,9 @@ export class NavigationStack {
   get urlTree(): UrlTree {
     const below = (this.top?.embedded ?? []).map((stack) => ({ key: outletKey(stack), url: stack.urlTree }));
     const atRoot = this.manager.isRoot(this)
-      ? this.manager.layers
-          .filter((layer) => layer !== this && layer.name !== null)
-          .map((layer) => ({ key: outletKey(layer), url: layer.urlTree }))
+      ? this.manager.layerStacks
+          .filter((stack) => stack !== this && stack.name !== null)
+          .map((stack) => ({ key: outletKey(stack), url: stack.urlTree }))
       : [];
     return composeOutlets(this.stateManager.currentUrlTree, below, atRoot);
   }
@@ -533,7 +536,7 @@ export class NavigationStack {
   private targetOf(entry: StackEntry, part: OutletPart): NavigationStack | undefined {
     const candidates = [...entry.embedded];
     if (part.atRoot && this.manager.isRoot(this)) {
-      candidates.push(...this.manager.layers.filter((layer) => layer !== this && layer.name !== null));
+      candidates.push(...this.manager.layerStacks.filter((stack) => stack !== this && stack.name !== null));
     }
     const byId = part.id ? candidates.find((stack) => stack.id === part.id) : undefined;
     return byId ?? this.manager.latest(candidates.filter((stack) => stack.name !== null && stack.name === part.name));

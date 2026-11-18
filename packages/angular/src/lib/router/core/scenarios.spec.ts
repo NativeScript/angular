@@ -2,7 +2,7 @@ import { EnvironmentInjector } from '@angular/core';
 import { Routes } from '@angular/router';
 import { FakeHost } from '../testing/fake-host';
 import { createRootInjector } from '../testing/harness';
-import { NavigationManager } from './manager';
+import { Layer, NavigationManager } from './manager';
 import { StackEntry } from './model';
 import { NavigationStack } from './stack';
 
@@ -19,8 +19,8 @@ describe('stacks together', () => {
   let manager: NavigationManager;
   let hosts: Map<NavigationStack, FakeHost>;
 
-  /** A stack with an outlet: a layer of its own, or embedded in the page of `host`. */
-  function open(options: { host?: StackEntry; name?: string } = {}): NavigationStack {
+  /** A stack with an outlet: embedded in the page of `host`, in `layer`, or in a layer of its own. */
+  function open(options: { host?: StackEntry; name?: string; layer?: Layer } = {}): NavigationStack {
     const stack = manager.createStack({ routes, ...options });
     const host = new FakeHost();
     host.stack = stack;
@@ -29,6 +29,8 @@ describe('stacks together', () => {
     return stack;
   }
 
+  /** Ids of the stacks of each layer, bottom first; ids keep failures readable. */
+  const layerIds = () => manager.layers.map((layer) => layer.stacks.map((stack) => stack.id));
   const urls = (stack: NavigationStack) => stack.entries.map((entry) => manager.urlSerializer.serialize(entry.url));
   const destroyedPages = (stack: NavigationStack) =>
     [...hosts.get(stack)!.pages.values()].map((page) => page.destroyed);
@@ -102,7 +104,7 @@ describe('stacks together', () => {
 
       manager.destroyStack(first);
 
-      expect(manager.layers).toEqual([root, second]);
+      expect(layerIds()).toEqual([[root.id], [second.id]]);
       expect(manager.active).toBe(second);
       expect(urls(second)).toEqual(['/a', '/b']);
       expect(destroyedPages(second)).toEqual([false, false]);
@@ -277,7 +279,7 @@ describe('stacks together', () => {
 
       manager.bringToFront(x);
 
-      expect(manager.layers).toEqual([root, y, x]);
+      expect(layerIds()).toEqual([[root.id], [y.id], [x.id]]);
       expect(manager.active).toBe(x);
       expect(urls(x)).toEqual(['/a', '/b']);
       expect(urls(y)).toEqual(['/a']);
@@ -302,10 +304,100 @@ describe('stacks together', () => {
 
       manager.destroyStack(y);
 
-      expect(manager.layers).toEqual([root, x, z]);
+      expect(layerIds()).toEqual([[root.id], [x.id], [z.id]]);
       manager.sendToBack(z);
-      expect(manager.layers).toEqual([z, root, x]);
+      expect(layerIds()).toEqual([[z.id], [root.id], [x.id]]);
       expect(manager.active).toBe(x);
+    });
+  });
+
+  describe('layers that show several stacks', () => {
+    it('C10: tabs in the window content are one layer, and the selected tab is the active stack', async () => {
+      const first = await at(open(), '/a');
+      const window = first.layer!;
+      const second = await at(open({ layer: window }), '/a');
+
+      expect(layerIds()).toEqual([[first.id, second.id]]);
+      expect(manager.active).toBe(first);
+
+      manager.select(second);
+      expect(manager.active).toBe(second);
+      await first.navigateByUrl('/b');
+      expect(manager.active).toBe(second);
+    });
+
+    it('C11: a tab selected in the window content under a modal does not come to the top', async () => {
+      const first = await at(open(), '/a');
+      const second = await at(open({ layer: first.layer! }), '/a');
+      const modal = await at(open(), '/a');
+
+      manager.select(second);
+      expect(manager.active).toBe(modal);
+      expect(manager.isCovered(second)).toBe(true);
+
+      manager.destroyStack(modal);
+      expect(manager.active).toBe(second);
+      expect(manager.isCovered(second)).toBe(false);
+    });
+
+    it('C12: tabs in a modal are one layer with the modal, and closing the modal removes the layer', async () => {
+      const root = await at(open(), '/a');
+      const sheet = manager.createLayer();
+      const one = await at(open({ layer: sheet }), '/a');
+      const two = await at(open({ layer: sheet }), '/a', '/b');
+      manager.select(two);
+
+      expect(layerIds()).toEqual([[root.id], [one.id, two.id]]);
+      expect(manager.active).toBe(two);
+      await manager.back();
+      expect(urls(two)).toEqual(['/a']);
+
+      manager.destroyStack(one);
+      manager.destroyStack(two);
+      expect(layerIds()).toEqual([[root.id]]);
+      expect(manager.active).toBe(root);
+    });
+
+    it('C13: the current stack of a layer defaults to the first one shown in an outlet', async () => {
+      const unshown = manager.createStack({ routes });
+      await unshown.navigateByUrl('/a');
+      const tab = await at(open({ layer: unshown.layer! }), '/a');
+
+      expect(manager.active).toBe(tab);
+    });
+
+    it('B8: a back at the root of a modal dismisses it; at the root of the window it does nothing', async () => {
+      const root = await at(open(), '/a');
+      let dismissed = 0;
+      const sheet = manager.createLayer({ dismiss: () => dismissed++ });
+      const modal = await at(open({ layer: sheet }), '/a', '/b');
+
+      await expect(manager.back()).resolves.toBe(true);
+      expect(urls(modal)).toEqual(['/a']);
+      expect(dismissed).toBe(0);
+
+      await expect(manager.back()).resolves.toBe(true);
+      expect(dismissed).toBe(1);
+
+      manager.destroyStack(modal);
+      await expect(manager.back()).resolves.toBe(false);
+      expect(urls(root)).toEqual(['/a']);
+    });
+
+    it('B9: a back at the root of a tab inside a modal bubbles to the page, then dismisses the modal', async () => {
+      await at(open(), '/a');
+      let dismissed = 0;
+      const sheet = manager.createLayer({ dismiss: () => dismissed++ });
+      const modal = await at(open({ layer: sheet }), '/a', '/tabs');
+      const tab = await at(open({ host: modal.top! }), '/a');
+
+      expect(manager.active).toBe(tab);
+      await manager.back();
+      expect(urls(modal)).toEqual(['/a']);
+      expect(manager.stacks.has(tab)).toBe(false);
+
+      await manager.back();
+      expect(dismissed).toBe(1);
     });
   });
 });

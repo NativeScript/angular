@@ -406,8 +406,8 @@ Implemented and committed on `feat/native-router` (see `docs/router-decisions.md
 
 Not built yet, roughly in the order they matter:
 
-2. **Tab views and root-layout overlays calling `select`/`bringToFront`.** Until then the first embedded stack of a page counts as selected and layers stay in creation order.
-3. **The rest of back bubbling (§7.5):** a modal's root closing the modal, leaving the app from the window's root.
+2. **Root-layout overlays calling `bringToFront`/`sendToBack`.** Tab views already select their stacks (D50).
+3. **Leaving the app from the window's root on a back that names no stack** (§7.5); closing a modal at its root is done (D51).
 4. **The aggregate root `Router` of §4** across layers that are not named (modals); routing child stacks through named outlets and the composite URL exist (D42–D45).
 5. **The guard context injectable** (§7.4) and a back-gesture hook on iOS (§11).
 6. **Windows** and state restoration.
