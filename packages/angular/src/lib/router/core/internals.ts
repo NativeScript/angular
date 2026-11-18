@@ -12,8 +12,11 @@ import {
   DetachedRouteHandle,
   Navigation,
   OutletContext,
+  PRIMARY_OUTLET,
+  Route,
   Router,
   RouterState,
+  RouterStateSnapshot,
   Routes,
   UrlTree,
   VERSION,
@@ -160,6 +163,31 @@ export function stateManagerOf(router: Router): StockStateManager {
 export function nextNavigationId(router: Router): number {
   const transitions: Loose = (router as unknown as Loose)['navigationTransitions'];
   return ++transitions['navigationId'];
+}
+
+/** The routes a `loadChildren` route has loaded, if it has. */
+export function loadedRoutesOf(route: Route | null): Routes | undefined {
+  return (route as unknown as Loose | null)?.['_loadedRoutes'];
+}
+
+interface SnapshotNode {
+  value: ActivatedRouteSnapshot;
+  children: SnapshotNode[];
+}
+
+/**
+ * Removes the routes of named outlets from a recognized state, so that the router neither runs
+ * their guards and resolvers nor activates them: they belong to other stacks.
+ */
+export function dropNamedOutlets(state: RouterStateSnapshot): void {
+  const prune = (node: SnapshotNode) => {
+    node.children = node.children.filter((child) => child.value.outlet === PRIMARY_OUTLET);
+    node.children.forEach(prune);
+  };
+  const root: SnapshotNode | undefined = (state as unknown as Loose)['_root'];
+  if (root) {
+    prune(root);
+  }
 }
 
 export function readDetachedSubtree(handle: DetachedRouteHandle): DetachedSubtree {

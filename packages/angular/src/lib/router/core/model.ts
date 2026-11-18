@@ -1,3 +1,4 @@
+import type { OutletPart } from './outlets';
 import type { NavigationStack } from './stack';
 import type {
   ActivatedRouteSnapshot,
@@ -53,6 +54,13 @@ export class StackEntry {
    * @internal
    */
   selected: NavigationStack | null = null;
+  /**
+   * Parts of URLs addressed to stacks of this page that did not exist yet when the page was
+   * navigated to; each is taken by the stack it names when that stack starts. Keyed as written.
+   *
+   * @internal
+   */
+  readonly pendingOutlets = new Map<string, OutletPart>();
 
   constructor(
     readonly id: number,

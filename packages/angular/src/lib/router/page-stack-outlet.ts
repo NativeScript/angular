@@ -34,6 +34,7 @@ import { isKnownView, registerElement } from '../element-registry';
 import { FrameService } from '../legacy/frame.service';
 import { NSLocationStrategy } from '../legacy/router/ns-location-strategy';
 import { ModalDialogParams } from '../legacy/directives/dialogs';
+import { NSEmptyOutletComponent } from '../legacy/router/ns-empty-outlet.component';
 import type { NavigationOptions } from '../legacy/router/ns-location-utils';
 // Imported before the registration below so that legacy's own `registerElement` has already run.
 import { DestructibleInjector, PageRoute, type PageRouterOutlet } from '../legacy/router/page-router-outlet';
@@ -180,29 +181,27 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     if (!this.hostStack && !root.hasOutlet && !this.routes && !named) {
       this.stack = root;
     } else {
-      const routes = this.routes ?? (name !== null ? this.manager.routesFor(name) : undefined);
+      // A stack is embedded in the page it is declared in, unless a dialog sits between the two: then
+      // it is that dialog's own layer, although it can still see the page that opened the dialog.
+      const embedded =
+        !!this.hostStack && !!this.hostEntry && (presentedBy.get(this.hostStack) ?? null) === this.dialog;
+      const host = embedded && this.hostEntry ? this.hostEntry : undefined;
+      const declared = this.routes ?? (name !== null ? this.manager.routesFor(name, host) : undefined);
+      const routes = declared && withoutEmptyOutlets(declared);
       if (!routes) {
         throw new Error(
           `NativeScript router: this page-router-outlet${named ? ` ('${name}')` : ''} shows a stack of its own, because it is inside a page or the root stack already has an outlet, but it has no routes. ` +
             'Bind them with [routes], or give the outlet a name and register its routes with provideRouteSet(name, routes) or declare them in the root routes with outlet: name.',
         );
       }
-      // A stack is embedded in the page it is declared in, unless a dialog sits between the two: then
-      // it is that dialog's own layer, although it can still see the page that opened the dialog.
-      const embedded =
-        !!this.hostStack && !!this.hostEntry && (presentedBy.get(this.hostStack) ?? null) === this.dialog;
-      this.stack = this.manager.createStack({
-        routes,
-        name: name ?? undefined,
-        host: embedded && this.hostEntry ? this.hostEntry : undefined,
-      });
+      this.stack = this.manager.createStack({ routes, name: name ?? undefined, host });
       this.ownsStack = true;
     }
     presentedBy.set(this.stack, this.dialog);
     this.contexts = this.stack.injector.get(ChildrenOutletContexts);
     this.stack.attachOutlet(this);
     if (this.ownsStack) {
-      this.stack.navigateByUrl(this.initialUrl).catch((error) => {
+      this.stack.start(this.initialUrl).catch((error) => {
         console.error(`NativeScript router: the initial navigation of stack '${this.stack?.id}' failed.`, error);
       });
     }
@@ -427,7 +426,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     if (!record || !this.requireStack().entries.includes(entry) || this.frame.currentPage === record.page) {
       return;
     }
-    const offScreen = !this.frame.isLoaded;
+    const offScreen = this.offScreen();
     const navigation = this.navigationEntry(record, kind === 'reset', offScreen);
     const shown = this.shown(record);
     // The replaced entry may never have reached the frame, and then the page shown is one to keep.
@@ -451,7 +450,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     if (this.destroyed || !record) {
       return;
     }
-    const offScreen = !this.frame.isLoaded;
+    const offScreen = this.offScreen();
     if (this.behind()) {
       // The frame has not applied earlier operations yet (it is off screen, or a transition was given
       // up on), so the page to return to may not be in its back stack yet. A stack pops one page at a
@@ -483,6 +482,15 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
    */
   private settled(shown: Promise<void>, offScreen: boolean): Promise<void> {
     return offScreen ? Promise.resolve() : shown;
+  }
+
+  /**
+   * Nothing this frame does now is seen: it is not loaded (its page is covered by another page), or
+   * its stack is under another layer (a modal). On iOS, a frame under a modal does not finish a
+   * transition until the modal is gone.
+   */
+  private offScreen(): boolean {
+    return !this.frame.isLoaded || (!!this.stack && this.manager.isCovered(this.stack));
   }
 
   /** Whether the frame has been asked to show a page it has not shown yet. */
@@ -559,7 +567,8 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
       record.page.on(Page.navigatedToEvent, settle);
       this.frame.on(View.loadedEvent, run);
       this.frame.on(View.unloadedEvent, pause);
-      if (this.frame.isLoaded) {
+      // Operations performed off screen are not waited for, so there is nothing to give up on.
+      if (!this.offScreen()) {
         run();
       }
     });
@@ -720,6 +729,22 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   private setActionBarVisibility(visibility: string | null): void {
     this.frame.actionBarVisibility = visibility === 'always' || visibility === 'never' ? visibility : 'auto';
   }
+}
+
+/**
+ * Legacy configs give named outlet routes the `NSEmptyOutletComponent` stand-in so that Angular has
+ * something to render the outlet's children in. A stack renders them itself, and the stand-in would
+ * only add a page with a frame of its own.
+ */
+function withoutEmptyOutlets(routes: Routes): Routes {
+  return routes.map((route) => {
+    const children = route.children && withoutEmptyOutlets(route.children);
+    if (route.component !== NSEmptyOutletComponent) {
+      return children ? { ...route, children } : route;
+    }
+    const { component: _standIn, ...rest } = route;
+    return children ? { ...rest, children } : rest;
+  });
 }
 
 function isInside(view: View, ancestor: View): boolean {

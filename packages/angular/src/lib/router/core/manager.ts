@@ -1,7 +1,8 @@
 import { EnvironmentInjector } from '@angular/core';
 import { ActivatedRoute, Event, Routes, ROUTES, UrlSerializer } from '@angular/router';
 import { Observable, Subject, Subscription } from 'rxjs';
-import { recoverRouterInternals, ROUTE_SETS, ROUTER_INTERNALS, RouterInternals } from './internals';
+import { loadedRoutesOf, recoverRouterInternals, ROUTE_SETS, ROUTER_INTERNALS, RouterInternals } from './internals';
+import { OutletPart, outletRoutes } from './outlets';
 import { StackEntry, StackPresenter } from './model';
 import { NavigationStack } from './stack';
 
@@ -143,20 +144,87 @@ export class NavigationManager {
   }
 
   /**
-   * The routes a stack named `name` shows: a set registered under that name, or else the top-level
-   * routes of the root config declared with `outlet: name`, which inside the stack are primary.
+   * The routes a stack named `name` shows, inside the page of `host` if it has one. In order: the
+   * routes declared with `outlet: name` next to or below the routes of that page (where Angular
+   * expects them), a set registered under that name, the top-level routes of the root config
+   * declared with `outlet: name`. Inside the stack they are primary routes.
    */
-  routesFor(name: string): Routes | undefined {
+  routesFor(name: string, host?: StackEntry): Routes | undefined {
+    const nested = host ? this.routesInPage(name, host) : undefined;
+    if (nested) {
+      return nested;
+    }
     const registered = this.injector.get(ROUTE_SETS, []).filter((set) => set.name === name);
     if (registered.length > 0) {
       return registered.flatMap((set) => set.routes);
     }
-    const declared = this.injector
-      .get(ROUTES, [])
-      .flat()
-      .filter((route) => route.outlet === name)
-      .map(({ outlet: _outlet, ...route }) => route);
-    return declared.length > 0 ? declared : undefined;
+    return outletRoutes(this.injector.get(ROUTES, []).flat(), name);
+  }
+
+  private routesInPage(name: string, host: StackEntry): Routes | undefined {
+    const chain = [...host.snapshot.root.pathFromRoot];
+    for (let route = host.snapshot.root.firstChild; route; route = route.firstChild) {
+      chain.push(route);
+    }
+    for (const route of chain.reverse()) {
+      const config = route.routeConfig;
+      const found = config
+        ? (outletRoutes(config.children, name) ?? outletRoutes(loadedRoutesOf(config), name))
+        : outletRoutes(host.stack.routes, name);
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Whether `stack` is under another layer (a modal, an overlay), so that nothing it does is seen
+   * until that layer goes away.
+   */
+  isCovered(stack: NavigationStack): boolean {
+    let root = stack;
+    while (root.parent) {
+      root = root.parent;
+    }
+    const index = this.order.indexOf(root);
+    return index >= 0 && index < this.order.length - 1;
+  }
+
+  /** @internal */
+  isRoot(stack: NavigationStack): boolean {
+    return this.rootStack === stack;
+  }
+
+  /** Of `stacks`, the one that navigated or got an outlet most recently. */
+  latest(stacks: readonly NavigationStack[]): NavigationStack | undefined {
+    for (let index = this.activity.length - 1; index >= 0; index--) {
+      if (stacks.includes(this.activity[index])) {
+        return this.activity[index];
+      }
+    }
+    return stacks[stacks.length - 1];
+  }
+
+  /**
+   * For a layer that is starting: the part of the root stack's URL, written at its root, that names
+   * it. This is how URLs such as `/(home:feed//search:query)` reach outlets that are not in a page.
+   *
+   * @internal
+   */
+  takeRootPart(stack: NavigationStack): OutletPart | undefined {
+    const root = this.rootStack;
+    const top = root?.top;
+    if (!root || root === stack || stack.host || !top) {
+      return undefined;
+    }
+    for (const [key, part] of top.pendingOutlets) {
+      if (part.atRoot && (part.id === stack.id || (part.name !== null && part.name === stack.name))) {
+        top.pendingOutlets.delete(key);
+        return part;
+      }
+    }
+    return undefined;
   }
 
   /** @internal */

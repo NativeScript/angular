@@ -12,24 +12,30 @@ import {
   NavigationCancellationCode,
   NavigationEnd,
   NavigationError,
+  NavigationSkipped,
+  NavigationSkippedCode,
   NavigationStart,
   PRIMARY_OUTLET,
   RedirectCommand,
   Router,
   RouteReuseStrategy,
+  Routes,
   ROUTES,
   RoutesRecognized,
+  UrlHandlingStrategy,
   UrlTree,
 } from '@angular/router';
 import { firstValueFrom, Observable } from 'rxjs';
 import {
   CommittedNavigation,
+  dropNamedOutlets,
   nextNavigationId,
   readDetachedSubtree,
   stateManagerOf,
   StockStateManager,
 } from './internals';
 import { collectDeactivationChecks, runDeactivationChecks, samePage } from './leaving';
+import { composeOutlets, OutletPart, outletKey, splitOutlets } from './outlets';
 import type { NavigationManager, StackOptions } from './manager';
 import {
   EntryStep,
@@ -39,17 +45,27 @@ import {
   StackOutletHost,
   StackPresenter,
 } from './model';
-import { createStackStateManager, StackLocationStrategy, StackReuseStrategy, StackRouter } from './stack-router';
+import {
+  createStackStateManager,
+  StackLocationStrategy,
+  StackReuseStrategy,
+  StackRouter,
+  StackUrlHandlingStrategy,
+} from './stack-router';
 
 /** A navigation whose state the router has taken on, between the commit and the end of activation. */
-type Commit =
+type Commit = (
   | { readonly kind: 'step'; readonly step: EntryStep; readonly origin: StackEntry }
   | {
       readonly kind: 'push' | 'replace' | 'reset';
       readonly step: EntryStep;
       readonly origin: StackEntry | undefined;
       readonly entry: StackEntry;
-    };
+    }
+) & {
+  /** The parts of the URL addressed to stacks of the page, left with the page for those stacks to take. */
+  readonly outlets: readonly OutletPart[];
+};
 
 /** A router-initiated removal of the top entry that is waiting for its `canDeactivate` guards. */
 class Leaving {
@@ -103,6 +119,8 @@ export class NavigationStack {
   private readonly unpresented: Array<(presenter: StackPresenter) => void> = [];
   /** Entry whose `canDeactivate` guards have been asked about a native pop that is starting. */
   private askedAboutNativePop: StackEntry | null = null;
+  /** The parts addressed to other stacks of the navigation in flight. */
+  private incoming: OutletPart[] = [];
   private disposed = false;
 
   constructor(
@@ -140,6 +158,7 @@ export class NavigationStack {
             }),
         },
         ChildrenOutletContexts,
+        { provide: UrlHandlingStrategy, useValue: new StackUrlHandlingStrategy() },
         {
           provide: RouteReuseStrategy,
           useValue: new StackReuseStrategy({
@@ -157,6 +176,35 @@ export class NavigationStack {
     this.router = this.injector.get(Router) as StackRouter;
     this.contexts = this.injector.get(ChildrenOutletContexts);
     this.stateManager = stateManagerOf(this.router);
+    this.router.composite = () => this.urlTree;
+  }
+
+  /** The routes this stack recognizes URLs against. */
+  get routes(): Routes {
+    return this.options.routes;
+  }
+
+  /**
+   * The URL of this stack with the URLs of the stacks shown inside its current page as named
+   * outlets, keyed by name and id. For the root stack, the named layers too.
+   */
+  get urlTree(): UrlTree {
+    const below = (this.top?.embedded ?? []).map((stack) => ({ key: outletKey(stack), url: stack.urlTree }));
+    const atRoot = this.manager.isRoot(this)
+      ? this.manager.layers
+          .filter((layer) => layer !== this && layer.name !== null)
+          .map((layer) => ({ key: outletKey(layer), url: layer.urlTree }))
+      : [];
+    return composeOutlets(this.stateManager.currentUrlTree, below, atRoot);
+  }
+
+  /**
+   * The first navigation of a stack whose outlet has just appeared: to the part of the URL its
+   * hosting page was navigated with that names this stack, if there was one, else to `initialUrl`.
+   */
+  start(initialUrl = ''): Promise<boolean> {
+    const part = this.host ? this.host.stack.take(this.host, this) : this.manager.takeRootPart(this);
+    return this.navigateByUrl(part?.url ?? initialUrl);
   }
 
   get entries(): readonly StackEntry[] {
@@ -378,11 +426,25 @@ export class NavigationStack {
   }
 
   private onRouterEvent(event: unknown): void {
-    if (event instanceof NavigationStart) {
+    if (event instanceof NavigationSkipped) {
+      const initialUrl = this.router.currentNavigation()?.initialUrl;
+      const parts = initialUrl ? splitOutlets(initialUrl).parts : [];
+      if (event.code === NavigationSkippedCode.IgnoredSameUrlNavigation && parts.length > 0) {
+        this.router.forward(this.forwardNow(parts));
+      }
+    } else if (event instanceof NavigationStart) {
       this.leaving?.cancel();
       this.inPlace = false;
       this.undoingStep = this.undoRequested ? event.id : null;
+      const initialUrl = this.router.currentNavigation()?.initialUrl;
+      this.incoming = initialUrl ? splitOutlets(initialUrl).parts : [];
     } else if (event instanceof RoutesRecognized) {
+      const redirected = splitOutlets(this.router.parseUrl(event.urlAfterRedirects)).parts;
+      if (redirected.length > 0) {
+        dropNamedOutlets(event.state);
+        const keys = new Set(redirected.map((part) => part.key));
+        this.incoming = [...this.incoming.filter((part) => !keys.has(part.key)), ...redirected];
+      }
       const top = this.top;
       const extras: StackNavigationExtras | undefined = this.router.currentNavigation()?.extras;
       this.inPlace = !!top && !extras?.clearHistory && samePage(event.state, top.snapshot);
@@ -427,8 +489,11 @@ export class NavigationStack {
       extras,
       transient: !!extras.skipLocationChange,
     };
+    const outlets = this.incoming;
+    this.incoming = [];
     if (this.inPlace && origin) {
-      this.commit = { kind: 'step', step, origin };
+      this.commit = { kind: 'step', step, origin, outlets };
+      this.leave(origin, outlets);
       return;
     }
     const kind = !origin
@@ -438,7 +503,73 @@ export class NavigationStack {
         : extras.replaceUrl || origin.transient
           ? 'replace'
           : 'push';
-    this.commit = { kind, step, origin, entry: new StackEntry(this.manager.nextEntryId(), this, step) };
+    const entry = new StackEntry(this.manager.nextEntryId(), this, step);
+    this.commit = { kind, step, origin, entry, outlets };
+    this.leave(entry, outlets);
+  }
+
+  /** Leaves `parts` with the page of `entry`, for the stacks of that page to take when they start. */
+  private leave(entry: StackEntry, parts: readonly OutletPart[]): void {
+    for (const part of parts) {
+      entry.pendingOutlets.set(part.key, part);
+    }
+  }
+
+  /** @internal */
+  take(entry: StackEntry, stack: NavigationStack): OutletPart | undefined {
+    for (const [key, part] of entry.pendingOutlets) {
+      if (part.id === stack.id || (part.name !== null && part.name === stack.name)) {
+        entry.pendingOutlets.delete(key);
+        return part;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * The stack of `entry`'s page a part of a URL names: the one with that id, else the one with that
+   * name used most recently. Parts written at the root of the root stack's URL can also name a layer.
+   */
+  private targetOf(entry: StackEntry, part: OutletPart): NavigationStack | undefined {
+    const candidates = [...entry.embedded];
+    if (part.atRoot && this.manager.isRoot(this)) {
+      candidates.push(...this.manager.layers.filter((layer) => layer !== this && layer.name !== null));
+    }
+    const byId = part.id ? candidates.find((stack) => stack.id === part.id) : undefined;
+    return byId ?? this.manager.latest(candidates.filter((stack) => stack.name !== null && stack.name === part.name));
+  }
+
+  /**
+   * Navigates the stacks a navigation that stays on the current page addresses. All of them have to
+   * exist: a part naming a stack the page does not show fails the navigation, and nothing moves.
+   */
+  private forwardNow(parts: readonly OutletPart[]): Promise<boolean> {
+    const top = this.top;
+    const targets = parts.map((part) => ({ part, stack: top ? this.targetOf(top, part) : undefined }));
+    const missing = targets.filter((target) => !target.stack).map((target) => target.part.key);
+    if (missing.length > 0) {
+      return Promise.reject(
+        new Error(
+          `NativeScript router: '${this.router.serializeUrl(this.stateManager.currentUrlTree)}' shows no stack for the outlet${missing.length > 1 ? 's' : ''} ${missing.map((key) => `'${key}'`).join(', ')}.`,
+        ),
+      );
+    }
+    return Promise.all(targets.map(({ part, stack }) => stack!.navigateByUrl(part.url))).then((results) =>
+      results.some(Boolean),
+    );
+  }
+
+  /** Hands the parts left with `entry`'s page to the stacks of that page that already exist. */
+  private forwardPending(entry: StackEntry): void {
+    for (const [key, part] of [...entry.pendingOutlets]) {
+      const stack = this.targetOf(entry, part);
+      if (stack) {
+        entry.pendingOutlets.delete(key);
+        stack.navigateByUrl(part.url).catch((error) => {
+          console.error(`NativeScript router: navigating stack '${stack.id}' to the outlet '${key}' failed.`, error);
+        });
+      }
+    }
   }
 
   /** Activation succeeded: the committed navigation becomes history and, for a page, a native operation. */
@@ -449,6 +580,7 @@ export class NavigationStack {
       return;
     }
     if (commit.kind === 'step') {
+      this.forwardPending(commit.origin);
       const steps = commit.origin.steps;
       if (this.undoingStep === commit.step.navigationId) {
         steps.pop();
@@ -470,6 +602,7 @@ export class NavigationStack {
     if (commit.kind === 'push') {
       this.history.push(entry);
       this.enqueue({ kind: 'push', entry });
+      this.forwardPending(entry);
       return;
     }
     const removed = commit.kind === 'reset' ? [...this.history].reverse() : this.history.slice(-1);
@@ -479,6 +612,7 @@ export class NavigationStack {
     this.history.length -= removed.length;
     this.history.push(entry);
     this.enqueue({ kind: commit.kind, entry, removed });
+    this.forwardPending(entry);
   }
 
   /**
@@ -489,6 +623,12 @@ export class NavigationStack {
   private undoCommit(): void {
     const commit = this.commit;
     this.commit = null;
+    this.incoming = [];
+    if (commit?.kind === 'step') {
+      for (const part of commit.outlets) {
+        commit.origin.pendingOutlets.delete(part.key);
+      }
+    }
     if (!commit || commit.kind === 'step') {
       return;
     }

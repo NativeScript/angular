@@ -6,11 +6,14 @@ import {
   DetachedRouteHandle,
   Event,
   Navigation,
+  NavigationBehaviorOptions,
   Router,
+  UrlHandlingStrategy,
   UrlTree,
 } from '@angular/router';
 import { merge, Observable, Subject } from 'rxjs';
 import { CommittedNavigation, RouterInternals, StockStateManager } from './internals';
+import { splitOutlets } from './outlets';
 
 /**
  * The stock router of one stack. Navigations the stack performs without the stock pipeline (going
@@ -36,6 +39,38 @@ export class StackRouter extends Router {
   override get lastSuccessfulNavigation(): Signal<Navigation | null> {
     // This class's fields do not exist yet while the base constructor runs.
     return this.lastNavigation ?? super.lastSuccessfulNavigation;
+  }
+
+  /**
+   * The URL of the stack together with the stacks shown inside its current page, which a
+   * navigation of this router reaches through named outlets.
+   *
+   * @internal
+   */
+  composite: (() => UrlTree) | null = null;
+  /** Navigations of other stacks started for the navigation being scheduled. */
+  private forwarded: Promise<boolean> | null = null;
+
+  override get url(): string {
+    return this.composite ? this.serializeUrl(this.composite()) : super.url;
+  }
+
+  /**
+   * Also resolves `true` when only the URLs of other stacks changed: the stock pipeline skips such a
+   * navigation, because for this router the URL is the same.
+   */
+  override navigateByUrl(url: string | UrlTree, extras?: NavigationBehaviorOptions): Promise<boolean> {
+    this.forwarded = null;
+    // The pipeline reaches the point where it skips a navigation synchronously.
+    const navigation = super.navigateByUrl(url, extras);
+    const forwarded = this.forwarded;
+    this.forwarded = null;
+    return forwarded ? Promise.all([navigation, forwarded]).then(([done, others]) => done || others) : navigation;
+  }
+
+  /** @internal */
+  forward(navigations: Promise<boolean>): void {
+    this.forwarded = navigations;
   }
 
   /** @internal */
@@ -147,6 +182,21 @@ export class StackReuseStrategy extends BaseRouteReuseStrategy {
   }
 }
 
+/** A stack's router only sees the primary outlets of a URL; named outlets go to other stacks. */
+export class StackUrlHandlingStrategy implements UrlHandlingStrategy {
+  shouldProcessUrl(): boolean {
+    return true;
+  }
+
+  extract(url: UrlTree): UrlTree {
+    return splitOutlets(url).own;
+  }
+
+  merge(newUrlPart: UrlTree): UrlTree {
+    return newUrlPart;
+  }
+}
+
 export interface StateManagerHooks {
   /** The navigation's state has become the router's state; activation has not started. */
   committed(navigation: CommittedNavigation): void;
@@ -161,7 +211,12 @@ export interface StateManagerHooks {
 export function createStackStateManager(internals: RouterInternals, hooks: StateManagerHooks): StockStateManager {
   class StackStateManager extends internals.HistoryStateManager {
     override commitTransition(navigation: CommittedNavigation): void {
-      super.commitTransition(navigation);
+      // A configured redirect can produce named outlets; they are not this router's state.
+      super.commitTransition({
+        ...navigation,
+        initialUrl: navigation.initialUrl && splitOutlets(navigation.initialUrl).own,
+        finalUrl: navigation.finalUrl && splitOutlets(navigation.finalUrl).own,
+      });
       // Skipped navigations pass through here too, without a target state.
       if (navigation.finalUrl && navigation.targetRouterState) {
         hooks.committed(navigation);

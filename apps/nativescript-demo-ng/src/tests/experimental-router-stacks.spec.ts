@@ -149,6 +149,15 @@ class SideHostPage extends TrackedPage {
   @ViewChild(PageStackOutlet, { read: ElementRef, static: true }) nested: ElementRef<Frame>;
 }
 
+@Component({
+  template: `<GridLayout><page-router-outlet name="feed" initialUrl="c1"></page-router-outlet></GridLayout>`,
+  imports: [NativeScriptCommonModule, PageStackOutlet],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+class FeedHostPage extends TrackedPage {
+  @ViewChild(PageStackOutlet, { read: ElementRef, static: true }) nested: ElementRef<Frame>;
+}
+
 @Component(simple('item'))
 class ItemPage extends TrackedPage {
   @Input() id: string;
@@ -181,6 +190,14 @@ const routes: Routes = [
   { path: 'cover', component: CoverPage },
   { path: 'tabs', component: TabsHostPage },
   { path: 'side-host', component: SideHostPage },
+  {
+    path: 'feed-host',
+    component: FeedHostPage,
+    children: [
+      { path: 'c1', component: ChildOne, outlet: 'feed' },
+      { path: 'c2', component: ChildTwo, outlet: 'feed' },
+    ],
+  },
   { path: 'item/:id', component: ItemPage, data: { title: 'An item' } },
   { path: 'p/:n', component: NumberedPage },
   { path: 'slow', component: OtherPage, resolve: { value: () => never } },
@@ -441,6 +458,107 @@ describe('experimental router stacks on Frames', () => {
       }
     },
     TRANSITION_TIMEOUT_MS + 15000,
+  );
+
+  it(
+    'routes a named child stack from the parent, through named outlets as legacy apps write them',
+    async () => {
+      await setUp();
+      await start('/feed-host/(feed:c2)');
+      const host = one(FeedHostPage);
+      await waitUntil(() => childStack()?.entries.length === 1);
+      const feed = childStack();
+      await feed.whenSettled();
+      const nested = host.nested.nativeElement;
+      await settledFrame(nested, one(ChildTwo).page);
+
+      expect(feed.name).toBe('feed');
+      expect(feed.host).toBe(root.top);
+      expect(urls(feed)).toEqual(['/c2']);
+      expect(urls(root)).toEqual(['/feed-host']);
+      expect(router.url).toBe(`/feed-host/(feed~${feed.id}:c2)`);
+
+      expect(await router.navigate(['/feed-host', { outlets: { feed: ['c1'] } }])).toBe(true);
+      await feed.whenSettled();
+      await settledFrame(nested, one(ChildOne).page);
+      expect(urls(feed)).toEqual(['/c2', '/c1']);
+      expect(urls(root)).toEqual(['/feed-host']);
+      expect(pagesOf(nested)).toEqual(entryPages(feed));
+      expect(pagesOf(frame)).toEqual(entryPages(root));
+
+      await expectAsync(router.navigateByUrl('/feed-host/(feed:c2//nope:c1)')).toBeRejectedWithError(/no stack/);
+      expect(urls(feed)).toEqual(['/c2', '/c1']);
+
+      expect(await feed.back()).toBe(true);
+      await feed.whenSettled();
+      await settledFrame(nested, one(ChildTwo).page);
+      expect(router.url).toBe(`/feed-host/(feed~${feed.id}:c2)`);
+    },
+    SPEC_TIMEOUT,
+  );
+
+  async function openModalOverHome() {
+    await setUp();
+    await start();
+    const home = one(HomePage);
+    const dialog = home.dialog.open(ModalHost, { viewContainerRef: home.vcRef });
+    await firstValueFrom(dialog.afterOpened());
+    await waitUntil(() => childStack()?.entries.length === 1);
+    expect(manager.isCovered(root)).toBe(true);
+    const close = async () => {
+      const closed = firstValueFrom(dialog.afterClosed());
+      dialog.close();
+      await closed;
+      expect(manager.isCovered(root)).toBe(false);
+    };
+    return { home, close };
+  }
+
+  it(
+    'does not wait for transitions of the stack under a modal, and catches up once the modal closes',
+    async () => {
+      const { close } = await openModalOverHome();
+
+      const startedAt = Date.now();
+      expect(await router.navigateByUrl('/other')).toBe(true);
+      await root.whenSettled();
+      expect(Date.now() - startedAt).toBeLessThan(TRANSITION_TIMEOUT_MS / 2);
+
+      await close();
+      await settledFrame(frame, one(OtherPage).page);
+      expect(pagesOf(frame)).toEqual(entryPages(root));
+      expect(urls(root)).toEqual(['/home', '/other']);
+    },
+    SPEC_TIMEOUT,
+  );
+
+  it(
+    'goes back under a modal to the page presenting it, and stays in sync once the modal closes',
+    async () => {
+      if (!isAndroid) {
+        // @nativescript/core's iOS page controller never finishes a frame's back to a page that kept a
+        // presented controller while another page was pushed over it (docs/router-decisions.md, known gaps).
+        pending('blocked by @nativescript/core on iOS');
+      }
+      const { home, close } = await openModalOverHome();
+      expect(await router.navigateByUrl('/other')).toBe(true);
+      await root.whenSettled();
+
+      expect(await root.back()).toBe(true);
+      await root.whenSettled();
+      expect(urls(root)).toEqual(['/home']);
+
+      await close();
+      await settledFrame(frame, home.page);
+      expect(pagesOf(frame)).toEqual(entryPages(root));
+      expect(one(HomePage)).toBe(home);
+
+      expect(await router.navigateByUrl('/other')).toBe(true);
+      await root.whenSettled();
+      await settledFrame(frame, one(OtherPage).page);
+      expect(pagesOf(frame)).toEqual(entryPages(root));
+    },
+    SPEC_TIMEOUT,
   );
 
   describe('a child stack whose page is covered', () => {

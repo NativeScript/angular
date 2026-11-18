@@ -161,6 +161,34 @@ Newest entries are at the bottom of each section.
 - **Where:** `core/stack.ts`, `detachOutlet`.
 - **Consequence to know:** pages of covered entries held by the old outlet are gone with it; they are created again when returned to (D15).
 
+### D42. A parent routes its child stacks through named outlets
+
+- **What (your rule, 2026-11-18):** a stack's router only ever sees the primary outlets of a URL. Named outlets are cut out before its pipeline runs and handed to the stacks they name; the parent never holds their state, and outlets a URL leaves out keep whatever they show. So, with `feed` and `side` shown in the page, `/home/(feed:post/3)` navigates `feed` and leaves `side` alone, and the composite URL afterwards is `/home/(feed~s2:post/3//side~s3:…)`.
+- **What I chose within that:**
+  - a part written below a segment goes to the stacks embedded in the page; a part written at the root of the root stack's URL can also go to a named layer (outlets in the app component, as the tabs template has them);
+  - `name~id` picks one instance; a bare name, or an id that no longer exists, picks the most recently used stack of that name (your Q2);
+  - a navigation that stays on the current page fails, and moves nothing, if a part names a stack the page does not show (your rule);
+  - a navigation to a new page leaves its parts with that page, and each stack takes its part instead of its `initialUrl` when its outlet appears. A part naming a stack that never appears is left unused, silently;
+  - query parameters and the fragment stay with the stack that navigates.
+- **Where:** `core/outlets.ts` (split and compose), `core/stack-router.ts` (`StackUrlHandlingStrategy`, `navigateByUrl`, `url`), `core/stack.ts` (`start`, `forwardNow`, `forwardPending`, `targetOf`), `core/manager.ts` (`takeRootPart`).
+
+### D43. A configured redirect that adds named outlets is recognized by the parent, then trimmed
+
+- **What:** a `redirectTo` such as `/(homeTab:home//browseTab:browse)` (the legacy tabs template) produces named outlets inside the parent's own recognition. Their routes are removed from the recognized state before guards run, and the parts are handed on like any other.
+- **Consequence to know:** for those routes, `canMatch` guards and lazy loading run during the parent's recognition as well; `canActivate`, resolvers and activation run only in the child. Their routes also have to be in the parent's config, which is where legacy apps already have them.
+- **Where:** `core/stack.ts` (`RoutesRecognized`), `core/internals.ts` (`dropNamedOutlets`).
+
+### D44. Where a named child stack finds its routes
+
+- **What:** first the routes declared with `outlet: name` among the children (or lazily loaded children) of the routes of the page it is shown in, deepest first — where Angular, and legacy apps, put them; then `provideRouteSet(name, …)`; then top-level routes of the root config with `outlet: name` (D25). Angular's and legacy's empty-outlet stand-in components are dropped from those routes, so no extra page or frame is created for a component-less outlet route.
+- **Where:** `core/manager.ts` (`routesFor`, `routesInPage`), `core/outlets.ts` (`outletRoutes`), `page-stack-outlet.ts` (`withoutEmptyOutlets`).
+
+### D45. The composite URL
+
+- **What:** `router.url` of a stack includes, as named outlets keyed `name~id`, the stacks embedded in its current page; the root stack's also includes the named layers. Unnamed layers (a modal whose outlet has `[routes]`) are not included.
+- **Consequence to know:** stack ids are a counter (`s1`, `s2`, …), unique for the run but not stable across launches. A URL saved from one run addresses stacks by name only in the next.
+- **Where:** `core/stack.ts` (`urlTree`), `core/stack-router.ts` (`url`).
+
 ## NativeScript layer (`packages/angular/src/lib/router`, outside `core/`)
 
 Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-router.spec.ts` unless an entry says otherwise.
@@ -221,6 +249,12 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **Why:** a dialog opened from a page still sees that page's injector, so "is there a hosting page" alone would make every modal look like a tab.
 - **Where:** `page-stack-outlet.ts`, `ngOnInit` (`presentedBy`).
 - **Consequence to know:** an overlay shown by other means (a root layout) from inside a page is classified as embedded in that page. It needs an explicit input, which does not exist yet.
+
+### D46. A stack under another layer counts as off screen
+
+- **What:** operations on a stack whose layer is covered by another layer (a modal) are handed to the frame without animation and not waited for, as for a frame that is not loaded (D34).
+- **Why:** on iOS a frame under a modal does not finish a transition until the modal is gone, so the stack's queue waited out the ten-second watchdog (D33) for every such navigation.
+- **Where:** `page-stack-outlet.ts`, `offScreen`; `core/manager.ts`, `isCovered`.
 
 ### D40. Android back inside a dialog goes back in the dialog's stack first
 
@@ -290,12 +324,23 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **What:** a child stack is created without the "cannot be empty" rule (D11), so a rejected first navigation is an ordinary cancellation.
 - **To reverse:** pass `required` when the outlet creates the stack.
 
+### D47. On Android, an outlet runs its frame's pending page transaction before it goes away
+
+- **What:** in `ngOnDestroy`, if the page the frame is navigating to has not been added yet, the outlet runs the pending fragment transaction through the manager the fragment is in.
+- **Why:** works around the core crash listed under known gaps, for frames the router owns.
+- **Where:** `page-stack-outlet.ts`, `runPendingFragmentTransaction`. Touches core's private `_executingContext`.
+- **To reverse:** delete it once core fixes `Frame._tearDownUI`.
+
+## Your answers still to act on
+
+- **`clearHistory` (2026-11-18):** to be decided later; your expectation is "fully navigate, then drop the history of the frame; if the navigation fails, the stack is not cleared". That is what happens today (D14), except that the page shown before is destroyed during activation and recreated if activation fails.
+
 ## Known gaps
 
-- **Going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck (iOS).** `@nativescript/core`'s page controller skips finishing the transition while it presents another controller. A forward push under a modal completes once the modal closes.
-- **A push on the root while a modal covers it waits out the ten-second watchdog** before the queue moves on, because the frame is loaded but the transition does not finish until the modal is gone. Open question: should "covered by a modal" count as not on screen (D34)?
+- **iOS: going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck.** A bug in `@nativescript/core` (`ui/page/index.ios`), still present on core `main`. `viewWillDisappear` records `_presentedViewController` whenever the page has a presented controller, meant for "this page disappears because it presented something". When the page instead disappears because the frame pushes another page over it while its modal is up, the flag is recorded anyway; when the frame later goes back to it, `viewDidAppear` sees the flag and skips `setCurrent` and the frame's queue, so the back never completes and every later navigation of that frame queues behind it. Proposed core fix, proven on the simulator by patching the installed core for one run: in `viewWillDisappear`, do not record the flag while the page's frame has an `_executingContext`. The outlet has no clean way around it.
+- **A child stack cannot be routed with the parent's absolute URLs from inside one of its own pages.** `inject(Router)` there is the child's router, which does not know `/home`. Use the parent's router (`stack.parent.router`) or `relativeTo` a route of the parent.
 - **`Frame.topmost()` can be a hidden frame.** `@nativescript/core` moves a frame to the top of its frame stack when it is navigated, even while unloaded, so after navigating a covered child stack (C8) the "topmost" frame is that hidden one. This affects Android's own back handling and anything that falls back to `Frame.topmost()`, including the dialog services.
-- **Closing two modals out of order on Android can crash in a narrow window.** If the first modal is closed within a few milliseconds of the second opening, before the second's frame has shown its first page, closing the second then crashes natively (`No view found for id … for fragment`). Two repros without the router do not crash, so the timing of the stack's first navigation is the likely trigger. Root cause not found. When both frames have shown their first page (about 25 ms), out-of-order closing works and the router follows.
+- **Android: a frame removed from the view tree before its first page's fragment transaction runs crashes the app** (`No view found for id … for fragment …`). A bug in `@nativescript/core`: `Frame._navigateCore` commits the page fragment asynchronously into the frame's own view, and teardown detaches that view without running or cancelling the pending transaction. It shows when a dialog containing a frame is closed right after it opened, router or not. The outlet works around it for its own frames by running the pending transaction in `ngOnDestroy` (D47); a plain `<Frame>` in a dialog still crashes. Proposed core fix: in Android `Frame._tearDownUI`, run the executing entry's fragment's pending transaction through `fragment.getParentFragmentManager()` before detaching.
 - **Android below API 33, predictive back, and activity recreation** (rotation, process death) have not been run.
 - **An outlet re-attached to a stack that outlived its previous outlet** recreates pages whose components the old outlet destroyed; untested.
 - **Legacy test flake, not caused by this work:** the first UI spec to run after launch can fail because the test runner's root frame is still navigating (`testingRootView()` does not wait for it). The new specs wait for the frame's navigation queue themselves.
