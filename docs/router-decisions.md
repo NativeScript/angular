@@ -90,7 +90,7 @@ Newest entries are at the bottom of each section.
 - **What:** `inject(Router)` at the root returns the router of the root stack (created on first use from the root route config). Because that token is now ours, the unexported classes are read from a stock router built in a scratch injector and destroyed straight away.
 - **Why:** it makes everything `provideRouter` wires to `Router` (initial navigation, features, the root `ActivatedRoute`) apply to the root stack without reimplementing it. Reading the internals from the `Router` token (D1) would recurse into creating the root stack.
 - **Where:** `core/provide.ts`; `core/internals.ts`, `probeRouterInternals`.
-- **Consequence to know:** this is not the aggregate router of the design (§4.2): the root router knows only the root stack. Composite URLs and events of other stacks are available on `NavigationManager.events`, not on the root router.
+- **Consequence to know:** this is not the full aggregate router of the design (§4.2): it navigates the root stack (and, through named outlets, the stacks it shows, D42). Since D53 its `events` carry every stack's events.
 
 ### D13. Native operations describe a state to reach
 
@@ -359,6 +359,12 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **What (your Q6 answer, shape mine):** `inject(NavigationContext).current` inside a guard gives the stack, a trigger (`forward` for navigations through the router, `back` for the router going back, including undoing a step that stayed on the page, `native-back` for the platform asking at the start of a back press or gesture) and whether only a synchronous answer counts. Outside a guard run it is `null`.
 - **Where:** `core/context.ts`; set by `core/stack.ts` around the stock pipeline, `leaveTop` and `canNativePop`.
 - **Consequence to know:** the stock pipeline's other guards (`canActivate`, resolvers) of a forward navigation see `forward` too; there is no distinction per guard kind.
+
+### D53. The root `Router` reports the events of every stack
+
+- **What (your Q1 answer):** `Router.events` at the root of the application emits the events of every stack, as they happen; a stack's own router (inside its pages) emits only its own.
+- **Consequence to know:** navigation ids are per stack (D8), so two events with the same id can come from different stacks. Stock code that waits for "the next navigation to end" on the root router (`afterNextNavigation`, used for the pending-task tracking behind `ApplicationRef.whenStable`) can be released by another stack's navigation.
+- **Where:** `core/stack-router.ts` (`everything`, `ownEvents`), `core/manager.ts` (`root`).
 
 ## Known gaps
 

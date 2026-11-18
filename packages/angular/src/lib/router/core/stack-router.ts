@@ -22,10 +22,22 @@ import { splitOutlets } from './outlets';
 @Injectable()
 export class StackRouter extends Router {
   private readonly stackEvents = new Subject<Event>();
-  private readonly allEvents: Observable<Event> = merge(super.events, this.stackEvents);
+  /**
+   * The events of this stack only, whether the stock pipeline or the stack produced them.
+   *
+   * @internal
+   */
+  readonly ownEvents: Observable<Event> = merge(super.events, this.stackEvents);
+  /**
+   * For the root stack's router: the events of every stack, which is what `Router.events` reports
+   * at the root of the application.
+   *
+   * @internal
+   */
+  everything: Observable<Event> | null = null;
 
   override get events(): Observable<Event> {
-    return this.allEvents;
+    return this.everything ?? this.ownEvents;
   }
 
   /** The last navigation the stack performed itself, while it is more recent than the pipeline's last one. */

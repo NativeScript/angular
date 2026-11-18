@@ -228,7 +228,7 @@ export class NavigationStack {
 
   /** Every navigation event of this stack, whether the stock pipeline or the stack produced it. */
   get events(): Observable<Event> {
-    return this.router.events;
+    return this.router.ownEvents;
   }
 
   /**

@@ -89,7 +89,11 @@ export class NavigationManager {
 
   /** The stack of the application's root outlet, created on first use from the root route config. */
   get root(): NavigationStack {
-    return (this.rootStack ??= this.createStack({ routes: this.injector.get(ROUTES, []).flat(), required: true }));
+    if (!this.rootStack) {
+      this.rootStack = this.createStack({ routes: this.injector.get(ROUTES, []).flat(), required: true });
+      this.rootStack.router.everything = this.events;
+    }
+    return this.rootStack;
   }
 
   /**
