@@ -69,7 +69,7 @@
     "@nativescript/nx": "^23.0.0-rc.0",
     "@nativescript/types": "~9.0.0",
     "@nativescript/unit-test-runner": "4.0.0",
-    "@nativescript/vite": "https://pkg.pr.new/@nativescript/vite@11736",
+    "@nativescript/vite": "^8.4.0-next.2",
     "@nativescript/webpack": "~5.0.27",
     "@ngtools/webpack": "~22.0.0",
     "@nx/angular": "23.1.0",
