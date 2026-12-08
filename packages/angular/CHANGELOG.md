@@ -1,3 +1,9 @@
+## 22.0.3-next.1 (2026-12-08)
+
+### 🩹 Fixes
+
+- **angular:** restyle modal roots when external styles load ([#192](https://github.com/NativeScript/angular/pull/192))
+
 ## 22.0.3-next.0 (2026-12-08)
 
 This was a version bump only for angular to align it with other projects, there were no code changes.
