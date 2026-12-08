@@ -113,6 +113,20 @@ describe('route restore', () => {
     expect(route.restoringRoute()).toBeNull();
   });
 
+  it('still saves the URL when the route reuse caches fail to clear', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { reuse, injector } = fakeRouter('/talk/(todayTab:today//libraryTab:library)');
+    reuse.clearAllCaches.mockImplementation(() => {
+      throw new Error('No componentRef found in DetachedRouteHandle');
+    });
+
+    expect(route.routeParticipant(injector).save()).toBe('/talk/(todayTab:today//libraryTab:library)');
+    expect(warn).toHaveBeenCalled();
+    expect(route.hmrStartPath()).toBe('/');
+    expect(route.restoringRoute()).toBe('/talk/(todayTab:today//libraryTab:library)');
+    warn.mockRestore();
+  });
+
   it('saves nothing for an app without a router', () => {
     expect(route.routeParticipant({ get: () => null } as any).save()).toBeUndefined();
     expect(route.hmrStartPath()).toBeUndefined();

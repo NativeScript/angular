@@ -2,7 +2,7 @@ import type { Injector } from '@angular/core';
 import { NavigationCancel, NavigationEnd, NavigationError, Router } from '@angular/router';
 import { NSRouteReuseStrategy, type NativeScriptHmrParticipant } from '@nativescript/angular';
 import { filter, take } from 'rxjs/operators';
-import { hmrLog } from './log.js';
+import { hmrLog, hmrWarn } from './log.js';
 
 const RESTORE_GRACE_MS = 1000;
 const RESTORE_TIMEOUT_MS = 10000;
@@ -68,7 +68,12 @@ function captureRoute(injector: Injector): string | undefined {
   }
   // A reboot during a restore keeps the restore target rather than the interim `/`.
   state.pending = state.restoring ?? router.url;
-  injector.get(NSRouteReuseStrategy, null)?.clearAllCaches();
+  try {
+    injector.get(NSRouteReuseStrategy, null)?.clearAllCaches();
+  } catch (error) {
+    // The URL is what the next app needs; a reuse cache in a bad state must not lose it.
+    hmrWarn('Could not clear the route reuse caches before the reboot.', error);
+  }
   clearRouteConfigCaches(router.config);
   return state.pending;
 }
