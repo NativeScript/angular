@@ -13,10 +13,15 @@ function isPropertyWritable(propertyDesc: any) {
   return !(typeof propertyDesc.get === 'function' && typeof propertyDesc.set === 'undefined');
 }
 
+// Targets may have a null prototype (e.g. ES module namespaces).
+function hasOwn(target: any, name: PropertyKey) {
+  return Object.prototype.hasOwnProperty.call(target, name);
+}
+
 Zone.__load_patch('nativescript_patchMethod', (global, Zone, api) => {
   api.patchMethod = function patchMethod(target: any, name: string, patchFn: (delegate: Function, delegateName: string, name: string) => (self: any, args: any[]) => any): Function | null {
     let proto = target;
-    while (proto && !proto.hasOwnProperty(name)) {
+    while (proto && !hasOwn(proto, name)) {
       proto = Object.getPrototypeOf(proto);
     }
     if (!proto && target[name]) {
@@ -26,7 +31,9 @@ Zone.__load_patch('nativescript_patchMethod', (global, Zone, api) => {
 
     const delegateName = Zone.__symbol__(name);
     let delegate: Function | null = null;
-    if (proto && !proto.hasOwnProperty(delegateName)) {
+    // A non-extensible target (e.g. an ES module namespace) cannot take the
+    // delegate symbol, so it is left unpatched.
+    if (proto && !hasOwn(proto, delegateName) && Object.isExtensible(proto)) {
       delegate = proto[delegateName] = proto[name];
       // check whether proto[name] is writable
       // some property is readonly in safari, such as HtmlCanvasElement.prototype.toBlob

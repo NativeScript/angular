@@ -1,7 +1,10 @@
 /* eslint-disable */
 module.exports = {
+  // Spread rather than `preset`: jest concatenates a preset's modulePathIgnorePatterns,
+  // and the preset's <rootDir>/dist/ entry would hide this package's sources.
+  ...require('../../jest.preset.js'),
+  modulePathIgnorePatterns: [],
   displayName: 'zone-js',
-  preset: '../../jest.preset.js',
   globals: {},
   testEnvironment: 'node',
   transform: {
