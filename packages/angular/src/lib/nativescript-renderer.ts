@@ -150,7 +150,8 @@ export class NativeScriptRendererFactory implements RendererFactory2, OnDestroy 
     this.defaultRenderer = new NativeScriptRenderer(this.rootView);
     // Must stay the literal `import.meta.hot`: Vite only injects the hot context for that form.
     const hot = (import.meta as ImportMeta & { hot?: ViteHotContext }).hot;
-    if (hot) {
+    // Webpack's hot module API has no `on`.
+    if (typeof hot?.on === 'function') {
       liveRendererFactories.add(this);
       if (!viteBeforeUpdateRegistered) {
         viteBeforeUpdateRegistered = true;

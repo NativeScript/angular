@@ -3,7 +3,11 @@ import { RouteReuseStrategy, ActivatedRouteSnapshot, DetachedRouteHandle } from 
 
 import { NativeScriptDebug } from '../../trace';
 import { NSLocationStrategy } from './ns-location-strategy';
-import { destroyComponentRef, findTopActivatedRouteNodeForOutlet, pageRouterActivatedSymbol } from './page-router-outlet-utils';
+import {
+  destroyComponentRef,
+  findTopActivatedRouteNodeForOutlet,
+  pageRouterActivatedSymbol,
+} from './page-router-outlet-utils';
 
 interface CacheItem {
   key: string;
@@ -40,7 +44,9 @@ class DetachedStateCache {
 
   public clear() {
     if (NativeScriptDebug.isLogEnabled()) {
-      NativeScriptDebug.routeReuseStrategyLog(`DetachedStateCache.clear() ${this.cache.length} items will be destroyed`);
+      NativeScriptDebug.routeReuseStrategyLog(
+        `DetachedStateCache.clear() ${this.cache.length} items will be destroyed`,
+      );
     }
 
     while (this.cache.length > 0) {
@@ -103,7 +109,9 @@ class DetachedStateCache {
     }
 
     if (NativeScriptDebug.isLogEnabled()) {
-      NativeScriptDebug.routeReuseStrategyLog(`DetachedStateCache.clearModalCache() ${removedItemsCount} items will be destroyed`);
+      NativeScriptDebug.routeReuseStrategyLog(
+        `DetachedStateCache.clearModalCache() ${removedItemsCount} items will be destroyed`,
+      );
     }
   }
 }
@@ -228,7 +236,9 @@ export class NSRouteReuseStrategy implements RouteReuseStrategy {
           delete this.cacheByOutlet[outletKey];
         }
       } else {
-        throw new Error("Trying to pop from DetachedStateCache but keys don't match. " + `expected: ${topItem.key} actual: ${key}`);
+        throw new Error(
+          "Trying to pop from DetachedStateCache but keys don't match. " + `expected: ${topItem.key} actual: ${key}`,
+        );
       }
     }
   }
@@ -327,6 +337,14 @@ export class NSRouteReuseStrategy implements RouteReuseStrategy {
 
     if (cache) {
       cache.clearModalCache();
+    }
+  }
+
+  /** Destroys every detached route in every outlet. */
+  clearAllCaches(): void {
+    for (const key of Object.keys(this.cacheByOutlet)) {
+      this.cacheByOutlet[key].clear();
+      delete this.cacheByOutlet[key];
     }
   }
 }

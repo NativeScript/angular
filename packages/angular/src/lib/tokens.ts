@@ -29,7 +29,9 @@ export const NATIVESCRIPT_STYLE_BASE_URL = new InjectionToken<string | null>('Na
         // Not `new URL(x, import.meta.url)`: webpack turns that form into an asset import.
         const moduleUrl = new URL(import.meta.url);
         return moduleUrl.protocol === 'http:' || moduleUrl.protocol === 'https:' ? moduleUrl.origin : null;
-      } catch {}
+      } catch {
+        // Not a URL, so no origin to resolve against.
+      }
     }
     return null;
   },

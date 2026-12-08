@@ -23,6 +23,7 @@ import { Observable, Subject } from 'rxjs';
 import { filter, map, take } from 'rxjs/operators';
 import { AppHostView } from './app-host-view';
 import { NativeScriptLoadingService } from './loading.service';
+import { ɵgetNativeScriptHmrExtension } from './hmr-extension';
 import { HmrRebootResult, HmrRebootState, HmrRun } from './hmr-reboot-state';
 import { HmrSnapshot, restoreHmrSnapshots, saveHmrSnapshots } from './hmr-snapshots';
 import {
@@ -254,7 +255,11 @@ function logHmr(message: string, error?: unknown) {
 
 function readHmrParticipants(ref: MainRef): readonly NativeScriptHmrParticipant[] {
   try {
-    return ref.injector.get(NATIVESCRIPT_HMR_PARTICIPANTS, null) ?? [];
+    const extension = ɵgetNativeScriptHmrExtension();
+    return [
+      ...(ref.injector.get(NATIVESCRIPT_HMR_PARTICIPANTS, null) ?? []),
+      ...(extension?.participants?.(ref.injector) ?? []),
+    ];
   } catch (error) {
     logHmr('Could not read the HMR participants.', error);
     return [];
@@ -319,7 +324,10 @@ export function whenHmrRebootSettled(): Promise<HmrRebootResult> {
  */
 export function requestNativeScriptAppRestart(reason: string): void {
   // Must stay the literal `import.meta.hot`: Vite only injects the hot context for that form.
-  (import.meta as ImportMeta & { hot?: ViteHotContext }).hot?.send('ns:restart', { reason });
+  const hot = (import.meta as ImportMeta & { hot?: Partial<ViteHotContext> }).hot;
+  if (typeof hot?.send === 'function') {
+    hot.send('ns:restart', { reason });
+  }
 }
 
 export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
@@ -567,7 +575,7 @@ export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
     global.NativeScriptGlobals.events.addEventListener = oldAddEventListener;
   }
   // Must stay the literal `import.meta.hot`: Vite only injects the hot context for that form.
-  if ((import.meta as ImportMeta & { hot?: ViteHotContext }).hot) {
+  if (typeof (import.meta as ImportMeta & { hot?: Partial<ViteHotContext> }).hot?.send === 'function') {
     hmrRun = hmrReboots.attach({
       ref: () => mainModuleRef,
       dispose: () => {
