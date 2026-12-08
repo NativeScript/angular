@@ -38,7 +38,7 @@
   },
   "peerDependencies": {
     "@angular/build": "^21.0.0 || ^22.0.0",
-    "@nativescript/angular": ">=22.1.0-0",
+    "@nativescript/angular": ">=22.0.3-0",
     "@nativescript/vite": ">=8.4.0-next.2",
     "vite": "^8.3.0"
   },
