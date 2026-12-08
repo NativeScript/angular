@@ -285,6 +285,52 @@ export function parseNgComponentRequest(url: string | undefined): { id: string; 
   return { id: decodeOnce(parsed.searchParams.get('c') ?? ''), timestamp: parsed.searchParams.get('t') ?? '' };
 }
 
+const COMPILED_HMR_ID_RE = /const id = "([^"]+)";\s*function ([A-Za-z_$][\w$]*)_HmrLoad\(/g;
+
+export interface CompiledComponent {
+  /** Absolute POSIX path. */
+  file: string;
+  className: string;
+}
+
+/**
+ * Each component's HMR id as Angular compiled it. Angular makes the id
+ * relative to the TypeScript program's root directory; Analog names its
+ * `angular:component-update`s and resolves `/@ng/component?c=` fetches
+ * relative to `process.cwd()`. In a monorepo app (`ns` runs in the app's
+ * folder, the program also holds workspace libraries) the two differ, and a
+ * compiled component ignores every update whose id isn't its own.
+ */
+export class CompiledComponentIds {
+  private readonly byComponent = new Map<string, string>();
+  private readonly byId = new Map<string, CompiledComponent>();
+
+  /** Records the ids in a module's compiled output (`const id = "…"; function <Class>_HmrLoad(`). */
+  record(file: string, code: string): void {
+    const posixFile = toPosixPath(file);
+    for (const [, encodedId, className] of code.matchAll(COMPILED_HMR_ID_RE)) {
+      this.byComponent.set(`${posixFile}@${className}`, encodedId);
+      this.byId.set(decodeOnce(encodedId), { file: posixFile, className });
+    }
+  }
+
+  /** The compiled id, as the component's code spells it, of the component an Analog update id names. */
+  compiledIdFor(analogId: unknown, bases: readonly string[]): string | undefined {
+    const decoded = decodeComponentUpdateId(analogId);
+    if (!decoded?.className) return undefined;
+    for (const file of componentUpdateIdToFiles(analogId, bases)) {
+      const id = this.byComponent.get(`${file}@${decoded.className}`);
+      if (id) return id;
+    }
+    return undefined;
+  }
+
+  /** The component a decoded compiled id belongs to. */
+  componentFor(compiledId: string): CompiledComponent | undefined {
+    return this.byId.get(compiledId);
+  }
+}
+
 /**
  * The latest `angular:component-update` timestamp sent per component id.
  * Every compiled component fetches `/@ng/component?c=<id>&t=<now>` when its

@@ -265,19 +265,10 @@ function createAngularPlugins(opts: {
       // is the same hook Angular CLI uses for `fileReplacements` in
       // `angular.json` build configurations.
       fileReplacements: opts.fileReplacements ?? [],
-      // Component-HMR id alignment. Angular's compiler embeds each
-      // component's HMR id relative to the TS compilation's base path —
-      // in an Nx monorepo that's the WORKSPACE root (tsconfig.base.json's
-      // baseUrl), not the app dir. Analog uses `workspaceRoot` both to
-      // build the `angular:component-update` broadcast id
-      // (`relative(workspaceRoot, file)`) and to resolve `/@ng/component?c=`
-      // fetches back to absolute paths (`resolve(workspaceRoot, id)`).
-      // Defaulting to `process.cwd()` (the app dir) makes the broadcast id
-      // `src/...` while every compiled listener guards on
-      // `apps/<app>/src/...` — `d.id === id` never matches, so template
-      // edits dispatch cleanly but visually apply nothing. Default to the
-      // monorepo root when one exists so all three id producers agree;
-      // standalone apps (no monorepo root) keep the cwd behavior.
+      // The base Analog resolves relative `fileReplacements` and tsconfig include
+      // globs against: the monorepo root when there is one. Component-HMR ids
+      // don't follow it (Analog builds them against `process.cwd()`); the
+      // payload rules translate them to the ids compiled components listen for.
       workspaceRoot: analogWorkspaceRoot,
     }),
     ...(hmrAngularLiveReload ? angularHmrPayloadRulesPlugins({ workspaceRoot: analogWorkspaceRoot }) : []),

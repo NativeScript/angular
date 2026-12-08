@@ -127,9 +127,10 @@ describe('angularHmrPayloadRulesPlugins', () => {
   });
 
   it('classifies a save before Analog sees it and undoes its marking after', () => {
-    expect(plugins).toHaveLength(2);
+    expect(plugins).toHaveLength(3);
     expect(plugins[0].hotUpdate.order).toBe('pre');
     expect(plugins[1].hotUpdate.order).toBe('post');
+    expect(plugins[2].enforce).toBe('post');
     expect(plugins.every((plugin) => plugin.apply === 'serve')).toBe(true);
   });
 
@@ -361,6 +362,34 @@ describe('angularHmrPayloadRulesPlugins', () => {
     it('never lets the root component through: its updates go out as full reloads', () => {
       channel.channel.send('angular:component-update', { id: rootId(), timestamp: 7 });
       expect(requestMetadata(`/src/app/@ng/component?c=${rootId()}&t=7`)).toBe(NG_COMPONENT_NO_UPDATE_MODULE);
+    });
+
+    describe("a compiled id that differs from Analog's (a monorepo app)", () => {
+      const compiledId = () => encodeURIComponent('apps/demo/src/app/home/home.component.ts@HomeComponent');
+      const analogId = () => `${path.relative(process.cwd(), homeFile).split(path.sep).join('/')}@HomeComponent`;
+      const compiledOutput = () =>
+        `export class HomeComponent {}\n(() => { const id = "${compiledId()}"; function HomeComponent_HmrLoad(t) { import(i0.ɵɵgetReplaceMetadataURL(id, t, import.meta.url)); } })();\n`;
+
+      beforeEach(() => {
+        plugins[2].transform(compiledOutput(), `${homeFile}?v=2`);
+      });
+
+      it('sends the update under the id the compiled component listens for', () => {
+        channel.channel.send('angular:component-update', { id: encodeURIComponent(analogId()), timestamp: 5 });
+        expect(channel.sent).toEqual([['angular:component-update', { id: compiledId(), timestamp: 5 }]]);
+      });
+
+      it("hands the live metadata fetch to Analog under Analog's id", () => {
+        channel.channel.send('angular:component-update', { id: encodeURIComponent(analogId()), timestamp: 5 });
+        const req = { url: `/src/app/home/@ng/component?c=${compiledId()}&t=5` };
+        let passed = false;
+        middlewares[0](req, {}, () => (passed = true));
+        expect(passed).toBe(true);
+        const forwarded = new URL(req.url, 'http://localhost');
+        expect(forwarded.pathname).toBe('/src/app/home/@ng/component');
+        expect(decodeURIComponent(forwarded.searchParams.get('c')!)).toBe(analogId());
+        expect(forwarded.searchParams.get('t')).toBe('5');
+      });
     });
 
     it('leaves other requests alone', () => {

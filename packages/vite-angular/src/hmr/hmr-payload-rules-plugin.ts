@@ -21,6 +21,7 @@ import { resolveBootstrapRootComponent } from './angular-root-component.js';
 import {
   ANGULAR_INVALIDATE_EVENT,
   applyComponentUpdateRules,
+  CompiledComponentIds,
   ComponentUpdateLedger,
   componentResourceFiles,
   hasOnlyHmrMetadataChanges,
@@ -72,6 +73,8 @@ export interface AngularHmrRulesState {
   getRoot(): RootComponentFile | null;
   stale: StaleComponentClasses;
   sentUpdates: ComponentUpdateLedger;
+  /** Rewrites Analog's update ids to the ids the compiled components listen for. */
+  compiledIds?: CompiledComponentIds;
   /** Vite URL of the app entry, the soft-reboot boundary. */
   entryUrl?: string;
   warn?(message: string): void;
@@ -100,7 +103,13 @@ export function installAngularHmrRules(channel: HotChannelLike, state: AngularHm
     // component updates before Vite's update, so they were judged already.
     if (isPageReload(payload) || isEntryUpdate(payload, state.entryUrl)) state.stale.clear();
     if (result.payload === null) return;
-    if (isComponentUpdatePayload(result.payload)) state.sentUpdates.record(result.payload.data);
+    if (isComponentUpdatePayload(result.payload)) {
+      // `send(event, data)` and `send(payload)` both hand over this same data object.
+      const data = result.payload.data as { id?: unknown } | undefined;
+      const compiledId = state.compiledIds?.compiledIdFor(data?.id, state.idBases);
+      if (data && compiledId) data.id = compiledId;
+      state.sentUpdates.record(data);
+    }
     return originalSend(...args);
   };
 
@@ -117,11 +126,26 @@ export function installAngularHmrRules(channel: HotChannelLike, state: AngularHm
  * Answers `/@ng/component` metadata fetches that don't echo a sent
  * `angular:component-update` with a no-op module, so Analog's middleware
  * never serves a real payload for them (see {@link ComponentUpdateLedger}).
+ * A live fetch names the component by its compiled id; Analog's middleware
+ * resolves the id against `analogRoot`, so it gets that form back.
  */
-export function createNgComponentGate(sentUpdates: ComponentUpdateLedger): Connect.NextHandleFunction {
+export function createNgComponentGate(
+  sentUpdates: ComponentUpdateLedger,
+  compiledIds?: CompiledComponentIds,
+  analogRoot: string = process.cwd(),
+): Connect.NextHandleFunction {
   return (req, res, next) => {
     const request = parseNgComponentRequest(req.url);
-    if (!request || sentUpdates.isLive(request)) return next();
+    if (!request) return next();
+    if (sentUpdates.isLive(request)) {
+      const component = compiledIds?.componentFor(request.id);
+      if (component && req.url) {
+        const url = new URL(req.url, 'http://localhost');
+        url.searchParams.set('c', `${toPosixPath(path.relative(analogRoot, component.file))}@${component.className}`);
+        req.url = url.pathname + url.search;
+      }
+      return next();
+    }
     res.statusCode = 200;
     res.setHeader('Content-Type', 'text/javascript');
     res.setHeader('Cache-Control', 'no-cache');
@@ -261,6 +285,7 @@ export function angularHmrPayloadRulesPlugins(options: AngularHmrPayloadRulesOpt
   const snapshots = new Map<string, string>();
   const stale = new StaleComponentClasses();
   const sentUpdates = new ComponentUpdateLedger();
+  const compiledIds = new CompiledComponentIds();
   // Analog marks the modules of a component it updates in place as
   // self-accepting, on the graph nodes themselves, which stops Vite's
   // propagation at the component.
@@ -325,11 +350,12 @@ export function angularHmrPayloadRulesPlugins(options: AngularHmrPayloadRulesOpt
           getRoot,
           stale,
           sentUpdates,
+          compiledIds,
           entryUrl,
           warn: (message) => server.config.logger.warn(message),
         });
         // `enforce: 'pre'` registers this ahead of Analog's middleware.
-        server.middlewares.use(createNgComponentGate(sentUpdates));
+        server.middlewares.use(createNgComponentGate(sentUpdates, compiledIds));
       },
       // First sight only: later versions are recorded by the hot update
       // that compares them, so a re-transform racing a save can't mask it.
@@ -383,6 +409,15 @@ export function angularHmrPayloadRulesPlugins(options: AngularHmrPayloadRulesOpt
           if (!(tsFile && stale.has(tsFile)) && !isRootComponentEdit(toPosixPath(ctx.file), ctx.modules)) return;
           for (const [mod, value] of before) mod.isSelfAccepting = value;
         },
+      },
+    },
+    {
+      name: 'ns-angular-hmr-ids',
+      apply: 'serve',
+      enforce: 'post',
+      transform(code, id) {
+        if (code.includes('_HmrLoad(')) compiledIds.record(id.split('?', 1)[0], code);
+        return null;
       },
     },
   ];

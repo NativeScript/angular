@@ -2,6 +2,7 @@ import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CompiledComponentIds,
   applyComponentUpdateRules,
   ComponentUpdateLedger,
   componentResourceFiles,
@@ -195,5 +196,31 @@ describe('componentResourceFiles', () => {
   it('ignores inline metadata and other decorators', () => {
     const source = `@Component({ template: '<Label></Label>', styles: ['a {}'] })\nexport class A {}\n@Directive({ templateUrl: './x.html' })\nexport class B {}`;
     expect(componentResourceFiles(ts, source, '/app/src/a.ts')).toEqual([]);
+  });
+});
+
+describe('CompiledComponentIds', () => {
+  const compiled = (id: string, className: string) =>
+    `(() => { const id = "${encodeURIComponent(id)}"; function ${className}_HmrLoad(t) {} })();`;
+
+  it('maps an Analog id to the id the compiled component listens for, and back', () => {
+    const ids = new CompiledComponentIds();
+    ids.record(
+      '/ws/apps/demo/src/app/a.component.ts',
+      compiled('apps/demo/src/app/a.component.ts@A', 'A') + compiled('apps/demo/src/app/a.component.ts@B', 'B'),
+    );
+    expect(ids.compiledIdFor(encodeURIComponent('src/app/a.component.ts@B'), ['/ws/apps/demo', '/ws'])).toBe(
+      encodeURIComponent('apps/demo/src/app/a.component.ts@B'),
+    );
+    expect(ids.componentFor('apps/demo/src/app/a.component.ts@A')).toEqual({
+      file: '/ws/apps/demo/src/app/a.component.ts',
+      className: 'A',
+    });
+  });
+
+  it('knows nothing of components it never saw compiled', () => {
+    const ids = new CompiledComponentIds();
+    expect(ids.compiledIdFor(encodeURIComponent('src/app/x.component.ts@X'), ['/ws'])).toBeUndefined();
+    expect(ids.componentFor('src/app/x.component.ts@X')).toBeUndefined();
   });
 });
