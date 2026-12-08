@@ -1,3 +1,9 @@
+## 22.1.0-next.1 (2026-12-08)
+
+### 🩹 Fixes
+
+- **angular:** activate a re-created page-router-outlet's route ([bbdd493](https://github.com/NativeScript/angular/commit/bbdd493))
+
 ## 22.1.0-next.0 (2026-12-08)
 
 ### 🚀 Features
