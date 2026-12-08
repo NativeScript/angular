@@ -3,11 +3,12 @@
   "main": "./src/main.ts",
   "description": "NativeScript Application",
   "dependencies": {
-    "@nativescript/core": "file:../../node_modules/@nativescript/core"
+    "@nativescript/core": "file:../../node_modules/@nativescript/core",
+    "@valor/nativescript-websockets": "^2.0.4"
   },
   "devDependencies": {
-    "@nativescript/android": "~9.0.0",
-    "@nativescript/ios": "~9.0.0",
+    "@nativescript/android": "next",
+    "@nativescript/ios": "next",
     "@nativescript/tailwind": "^2.1.0",
     "@nativescript/unit-test-runner": "^4.0.0",
     "@nativescript/visionos": "~9.0.0"

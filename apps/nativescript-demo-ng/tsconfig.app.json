@@ -10,7 +10,8 @@
       "@nativescript/angular/testing": ["../../packages/angular/testing/src/index.ts"],
       "@nativescript/angular/polyfills": ["../../packages/angular/polyfills/src/index.ts"],
       "@nativescript/zone-js": ["../../packages/zone-js/dist/index.ts"],
-      "@nativescript/zone-js/*": ["../../packages/zone-js/*"]
+      "@nativescript/zone-js/*": ["../../packages/zone-js/*"],
+      "@nativescript/vite-angular/runtime": ["../../dist/packages/vite-angular/runtime/index.js"]
     }
   },
   "exclude": ["node_modules", "platforms", "./src/**/*.spec.ts"],
