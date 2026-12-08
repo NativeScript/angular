@@ -10,6 +10,7 @@ import { angularHmrPayloadRulesPlugins } from '../hmr/hmr-payload-rules-plugin.j
 import { angularUnlinkedPartialsGuardPlugin } from './unlinked-partials-guard.js';
 import { stripJsComments } from './strip-js-comments.js';
 import { tsFallbackTransformPlugin } from './ts-fallback-transform.js';
+import { angularBuildTypeCheckPlugin } from './build-type-check.js';
 
 /**
  * In-place component HMR opt-out (`NS_VITE_ANGULAR_LIVE_RELOAD=0`).
@@ -174,6 +175,12 @@ function createAngularPlugins(opts: {
   const componentToAssets = new Map<string, Set<string>>();
   const pendingComponentInvalidations = new Set<string>();
   const analogWorkspaceRoot = opts.workspaceRoot ?? getMonorepoWorkspaceRoot(process.cwd()) ?? process.cwd();
+  const resolveFileReplacements = () =>
+    (opts.fileReplacements ?? []).flatMap((r) =>
+      r.with
+        ? [{ replace: path.resolve(analogWorkspaceRoot, r.replace), with: path.resolve(analogWorkspaceRoot, r.with) }]
+        : [],
+    );
 
   const untrackComponentAssets = (componentPath: string) => {
     const previousAssets = componentToAssets.get(componentPath);
@@ -308,8 +315,7 @@ function createAngularPlugins(opts: {
       // payload rules translate them to the ids compiled components listen for.
       workspaceRoot: analogWorkspaceRoot,
       // Analog (3.0.x, ngtsc) collects these diagnostics only under `vite
-      // serve`, where an error fails that module's transform; `vite build`,
-      // with or without --watch, emits without checking.
+      // serve`; `angularBuildTypeCheckPlugin` covers `vite build`.
       disableTypeChecking: !opts.typeCheck,
     }),
     ...(hmrAngularLiveReload ? angularHmrPayloadRulesPlugins({ workspaceRoot: analogWorkspaceRoot }) : []),
@@ -317,6 +323,9 @@ function createAngularPlugins(opts: {
     // Analog turns off Vite's TypeScript transform; this strips files outside the Angular program.
     ...(opts.hmrActive ? [tsFallbackTransformPlugin({ verbose })] : []),
     angularUnlinkedPartialsGuardPlugin(),
+    ...(opts.typeCheck && !opts.hmrActive
+      ? [angularBuildTypeCheckPlugin({ tsconfig: tsConfig, fileReplacements: resolveFileReplacements() })]
+      : []),
   ];
 }
 
@@ -348,8 +357,9 @@ export const angularConfig = ({
    */
   workspaceRoot?: string;
   /**
-   * Report TypeScript and Angular template type errors on the dev server
-   * (`ns run` with HMR). Defaults to `true`.
+   * Report TypeScript and Angular template type errors: on the dev server
+   * they reject the edit, and in `vite build` they fail the build. Defaults
+   * to `true`.
    * `NS_VITE_TYPECHECK` and `--env.typecheck` (`off`/`false`/`disabled`, or
    * `error`/`true`) override it.
    */

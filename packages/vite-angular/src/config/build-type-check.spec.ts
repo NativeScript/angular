@@ -1,0 +1,219 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  angularBuildTypeCheckPlugin,
+  createAngularTypeChecker,
+  type AngularTypeCheckResult,
+  type AngularTypeCheckRunner,
+} from './build-type-check.js';
+
+// Inside the workspace node_modules so the fixture resolves @angular/core.
+const cacheRoot = path.resolve(import.meta.dirname, '../../../../node_modules/.cache');
+let root: string;
+
+const files = {
+  'tsconfig.json': JSON.stringify({
+    compilerOptions: {
+      strict: true,
+      target: 'ES2022',
+      module: 'ES2022',
+      moduleResolution: 'bundler',
+      experimentalDecorators: true,
+      skipLibCheck: true,
+    },
+    angularCompilerOptions: { strictTemplates: true },
+    files: ['src/main.ts'],
+  }),
+  'src/environment.ts': 'export const environment = { retries: 3 };\n',
+  'src/environment.prod.ts': "export const environment = { retries: 'three' };\n",
+  'src/main.ts': [
+    "import { Component } from '@angular/core';",
+    "import { environment } from './environment';",
+    '',
+    'export const retries: number = environment.retries;',
+    '',
+    "@Component({ selector: 'ns-probe', template: '<span>{{ title }}</span>' })",
+    "export class ProbeComponent { title = 'probe'; }",
+    '',
+  ].join('\n'),
+};
+
+function write(rel: string, content: string) {
+  const file = path.join(root, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+function editMain(from: string, to: string) {
+  const file = path.join(root, 'src/main.ts');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to));
+}
+
+beforeAll(() => {
+  fs.mkdirSync(cacheRoot, { recursive: true });
+  root = fs.mkdtempSync(path.join(cacheRoot, 'vite-angular-type-check-'));
+});
+
+afterAll(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe('createAngularTypeChecker', () => {
+  const tsconfig = () => path.join(root, 'tsconfig.json');
+
+  const reset = () => {
+    for (const [rel, content] of Object.entries(files)) write(rel, content);
+  };
+
+  it('passes a clean project', async () => {
+    reset();
+    const result = await createAngularTypeChecker()({ tsconfig: tsconfig(), fileReplacements: [] });
+    expect(result).toEqual({ failed: false, diagnostics: '' });
+  });
+
+  it('reports a TypeScript error with its file and position', async () => {
+    reset();
+    editMain('export const retries', 'export const probe: number = "not a number";\nexport const retries');
+    const result = await createAngularTypeChecker()({ tsconfig: tsconfig(), fileReplacements: [] });
+    expect(result.failed).toBe(true);
+    expect(stripVTControlCharacters(result.diagnostics)).toMatch(/src\/main\.ts:4:14 - error TS2322/);
+    expect(result.diagnostics).toContain("Type 'string' is not assignable to type 'number'.");
+  });
+
+  it('reports template errors under strictTemplates', async () => {
+    reset();
+    editMain('{{ title }}', '{{ missingProperty }}');
+    const result = await createAngularTypeChecker()({ tsconfig: tsconfig(), fileReplacements: [] });
+    expect(result.failed).toBe(true);
+    expect(result.diagnostics).toContain("Property 'missingProperty' does not exist on type 'ProbeComponent'.");
+  });
+
+  it('checks the replacement file in place of the replaced one', async () => {
+    reset();
+    const result = await createAngularTypeChecker()({
+      tsconfig: tsconfig(),
+      fileReplacements: [
+        { replace: path.join(root, 'src/environment.ts'), with: path.join(root, 'src/environment.prod.ts') },
+      ],
+    });
+    expect(result.failed).toBe(true);
+    expect(result.diagnostics).toContain("Type 'string' is not assignable to type 'number'.");
+  });
+
+  it('picks up a fix on the next check from the same checker', async () => {
+    reset();
+    editMain('{{ title }}', '{{ missingProperty }}');
+    const check = createAngularTypeChecker();
+    expect((await check({ tsconfig: tsconfig(), fileReplacements: [] })).failed).toBe(true);
+    editMain('{{ missingProperty }}', '{{ title }}');
+    expect(await check({ tsconfig: tsconfig(), fileReplacements: [] })).toEqual({ failed: false, diagnostics: '' });
+  });
+}, 60_000);
+
+describe('angularBuildTypeCheckPlugin', () => {
+  function fakeRunner(result: AngularTypeCheckResult) {
+    const runner: AngularTypeCheckRunner = {
+      check: vi.fn(async () => result),
+      close: vi.fn(),
+    };
+    return runner;
+  }
+
+  function hookContext(watchMode = false) {
+    return {
+      meta: { watchMode },
+      error: vi.fn((message: string) => {
+        throw new Error(message);
+      }),
+      warn: vi.fn(),
+    };
+  }
+
+  function run(plugin: ReturnType<typeof angularBuildTypeCheckPlugin>, ctx: ReturnType<typeof hookContext>) {
+    const call = (hook: unknown, ...args: unknown[]) => (hook as (...a: unknown[]) => unknown).call(ctx, ...args);
+    return {
+      buildStart: () => call(plugin.buildStart),
+      buildEnd: (error?: Error) => call(plugin.buildEnd, error),
+      closeBundle: () => call(plugin.closeBundle),
+      closeWatcher: () => call(plugin.closeWatcher),
+    };
+  }
+
+  const options = { tsconfig: '/app/tsconfig.json', fileReplacements: [] };
+
+  it('only applies to vite build', () => {
+    expect(angularBuildTypeCheckPlugin(options).apply).toBe('build');
+  });
+
+  it('fails the build with the diagnostics', async () => {
+    const runner = fakeRunner({ failed: true, diagnostics: 'src/a.ts:1:7 - error TS2322: nope' });
+    const ctx = hookContext();
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, createRunner: () => runner }), ctx);
+
+    hooks.buildStart();
+    await expect(hooks.buildEnd()).rejects.toThrow('src/a.ts:1:7 - error TS2322: nope');
+    expect(runner.check).toHaveBeenCalledWith({ tsconfig: '/app/tsconfig.json', fileReplacements: [] });
+  });
+
+  it('fails the build when the check itself cannot run', async () => {
+    const runner: AngularTypeCheckRunner = {
+      check: vi.fn(async () => Promise.reject(new Error('no tsconfig'))),
+      close: vi.fn(),
+    };
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, createRunner: () => runner }), hookContext());
+
+    hooks.buildStart();
+    await expect(hooks.buildEnd()).rejects.toThrow('Angular type check could not run: no tsconfig');
+  });
+
+  it('warns about diagnostics that are not errors', async () => {
+    const ctx = hookContext();
+    const runner = fakeRunner({ failed: false, diagnostics: 'warning NG8107' });
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, createRunner: () => runner }), ctx);
+
+    hooks.buildStart();
+    await hooks.buildEnd();
+    expect(ctx.error).not.toHaveBeenCalled();
+    expect(ctx.warn).toHaveBeenCalledWith('warning NG8107');
+  });
+
+  it('leaves a build that already failed alone', async () => {
+    const ctx = hookContext();
+    const runner = fakeRunner({ failed: true, diagnostics: 'x' });
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, createRunner: () => runner }), ctx);
+
+    hooks.buildStart();
+    await hooks.buildEnd(new Error('bundling failed'));
+    expect(ctx.error).not.toHaveBeenCalled();
+  });
+
+  it('closes the runner after a one-off build', async () => {
+    const runner = fakeRunner({ failed: false, diagnostics: '' });
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, createRunner: () => runner }), hookContext());
+
+    hooks.buildStart();
+    await hooks.buildEnd();
+    hooks.closeBundle();
+    expect(runner.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps one runner across watch rebuilds and closes it with the watcher', async () => {
+    const runner = fakeRunner({ failed: false, diagnostics: '' });
+    const createRunner = vi.fn(() => runner);
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, createRunner }), hookContext(true));
+
+    for (let i = 0; i < 2; i++) {
+      hooks.buildStart();
+      await hooks.buildEnd();
+      hooks.closeBundle();
+    }
+    expect(createRunner).toHaveBeenCalledTimes(1);
+    expect(runner.check).toHaveBeenCalledTimes(2);
+    expect(runner.close).not.toHaveBeenCalled();
+
+    hooks.closeWatcher();
+    expect(runner.close).toHaveBeenCalledTimes(1);
+  });
+});
