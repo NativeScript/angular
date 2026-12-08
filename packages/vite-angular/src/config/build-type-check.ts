@@ -1,0 +1,182 @@
+import path from 'node:path';
+import { Worker } from 'node:worker_threads';
+import type { Plugin } from 'vite';
+
+export interface AngularTypeCheckRequest {
+  tsconfig: string;
+  /** Absolute paths: `replace` is read with the contents of `with`. */
+  fileReplacements: { replace: string; with: string }[];
+}
+
+export interface AngularTypeCheckResult {
+  failed: boolean;
+  /** Formatted with file, line, column and a code frame; empty when there is nothing to report. */
+  diagnostics: string;
+}
+
+export interface AngularTypeCheckRunner {
+  check(request: AngularTypeCheckRequest): Promise<AngularTypeCheckResult>;
+  close(): void;
+}
+
+type CompilerCli = typeof import('@angular/compiler-cli');
+type NgProgram = InstanceType<CompilerCli['NgtscProgram']>;
+
+/**
+ * Type-checks an Angular project the way `ngc` does (TypeScript diagnostics
+ * plus Angular structural and template diagnostics, honouring the tsconfig's
+ * `angularCompilerOptions`) without emitting. The returned function reuses
+ * the previous program so repeated checks in one process are incremental.
+ */
+export function createAngularTypeChecker(): (request: AngularTypeCheckRequest) => Promise<AngularTypeCheckResult> {
+  let oldProgram: NgProgram | undefined;
+  let oldKey: string | undefined;
+
+  return async (request) => {
+    const ngc: CompilerCli = await import('@angular/compiler-cli');
+
+    const config = ngc.readConfiguration(request.tsconfig, {
+      noEmit: true,
+      suppressOutputPathCheck: true,
+      outDir: undefined,
+    });
+    if (ngc.exitCodeFromResult(config.errors) !== 0) {
+      return { failed: true, diagnostics: ngc.formatDiagnostics(config.errors) };
+    }
+
+    const host = ngc.createCompilerHost({ options: config.options });
+    const replacements = new Map(
+      request.fileReplacements.map((r) => [path.resolve(r.replace), path.resolve(r.with)] as const),
+    );
+    if (replacements.size) {
+      // ts.createCompilerHost's getSourceFile reads through host.readFile, so
+      // redirecting readFile is enough to compile `with` under `replace`'s name.
+      const readFile = host.readFile.bind(host);
+      host.readFile = (fileName) => readFile(replacements.get(path.resolve(fileName)) ?? fileName);
+    }
+
+    const key = JSON.stringify([request, config.options]);
+    const program = new ngc.NgtscProgram(
+      config.rootNames,
+      config.options,
+      host,
+      key === oldKey ? oldProgram : undefined,
+    );
+    await program.compiler.analyzeAsync();
+    oldProgram = program;
+    oldKey = key;
+
+    const diagnostics = ngc.defaultGatherDiagnostics(program);
+    return {
+      failed: ngc.exitCodeFromResult(diagnostics) !== 0,
+      diagnostics: ngc.formatDiagnostics(diagnostics),
+    };
+  };
+}
+
+interface WorkerReply {
+  id: number;
+  result?: AngularTypeCheckResult;
+  error?: string;
+}
+
+/** Runs the checker on a worker thread so it overlaps with bundling instead of blocking plugin hooks. */
+export function createWorkerTypeCheckRunner(): AngularTypeCheckRunner {
+  let worker: Worker | undefined;
+  let nextId = 0;
+  const pending = new Map<number, { resolve: (r: AngularTypeCheckResult) => void; reject: (e: Error) => void }>();
+
+  const failAll = (error: Error) => {
+    for (const { reject } of pending.values()) reject(error);
+    pending.clear();
+    worker = undefined;
+  };
+
+  const ensureWorker = () => {
+    if (worker) return worker;
+    const w = new Worker(new URL('./build-type-check-worker.js', import.meta.url));
+    w.unref();
+    w.on('message', ({ id, result, error }: WorkerReply) => {
+      const entry = pending.get(id);
+      if (!entry) return;
+      pending.delete(id);
+      if (result) entry.resolve(result);
+      else entry.reject(new Error(error ?? 'Angular type check failed'));
+    });
+    w.on('error', failAll);
+    w.on('exit', (code) => failAll(new Error(`Angular type check worker exited with code ${code}`)));
+    worker = w;
+    return w;
+  };
+
+  return {
+    check(request) {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        ensureWorker().postMessage({ id, request });
+      });
+    },
+    close() {
+      const w = worker;
+      worker = undefined;
+      void w?.terminate();
+    },
+  };
+}
+
+/**
+ * `vite build` counterpart of Analog's dev-server type checking, which
+ * Analog only performs under `vite serve`. The check starts in `buildStart`
+ * and is awaited in `buildEnd`; errors fail the build (in `--watch`, only
+ * that rebuild, so the watcher keeps going).
+ */
+export function angularBuildTypeCheckPlugin(opts: {
+  tsconfig: string;
+  fileReplacements: { replace: string; with: string }[];
+  createRunner?: () => AngularTypeCheckRunner;
+}): Plugin {
+  const request: AngularTypeCheckRequest = { tsconfig: opts.tsconfig, fileReplacements: opts.fileReplacements };
+  let runner: AngularTypeCheckRunner | undefined;
+  let pending: Promise<AngularTypeCheckResult | Error> | undefined;
+  let watchMode = false;
+
+  const closeRunner = () => {
+    runner?.close();
+    runner = undefined;
+  };
+
+  return {
+    name: 'ns-angular-type-check',
+    apply: 'build',
+    buildStart() {
+      watchMode = !!this.meta.watchMode;
+      runner ??= (opts.createRunner ?? createWorkerTypeCheckRunner)();
+      // Settled into a value so a build that fails before buildEnd leaves no unhandled rejection.
+      pending = runner
+        .check(request)
+        .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+    },
+    async buildEnd(error) {
+      const check = pending;
+      pending = undefined;
+      if (!check || error) return;
+      const result = await check;
+      if (result instanceof Error) {
+        this.error(`Angular type check could not run: ${result.message}`);
+      }
+      if (result.failed) {
+        this.error(`TypeScript / Angular type errors:\n\n${result.diagnostics}`);
+      }
+      if (result.diagnostics) {
+        this.warn(result.diagnostics);
+      }
+    },
+    closeBundle() {
+      if (!watchMode) closeRunner();
+    },
+    closeWatcher() {
+      closeRunner();
+    },
+  };
+}
