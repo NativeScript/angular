@@ -6,6 +6,7 @@ import { hmrLog, hmrWarn } from './log.js';
 
 const RESTORE_GRACE_MS = 1000;
 const RESTORE_TIMEOUT_MS = 10000;
+const FORWARD_ATTEMPTS = 3;
 const NAMED_OUTLET_URL = /\([\w-]+:/;
 // Router-private caches written onto route config objects. Route modules that are not re-evaluated
 // keep their config objects across reboots, so these would otherwise pin classes from before the edit.
@@ -92,7 +93,7 @@ function replayRoute(injector: Injector): void {
   }
   const settled = async (succeeded: boolean) => {
     if (forward && succeeded) {
-      await router.navigateByUrl(forward).catch(() => false);
+      await navigateForward(router, forward);
     }
     clearTimeout(state.timer);
     state.timer = setTimeout(endRestore, RESTORE_GRACE_MS);
@@ -101,12 +102,30 @@ function replayRoute(injector: Injector): void {
     void settled(true);
     return;
   }
-  router.events
-    .pipe(
-      filter((e) => e instanceof NavigationEnd || e instanceof NavigationCancel || e instanceof NavigationError),
-      take(1),
-    )
-    .subscribe((e) => void settled(e instanceof NavigationEnd));
+  router.events.pipe(filter(isNavigationSettled), take(1)).subscribe((e) => void settled(e instanceof NavigationEnd));
+}
+
+function isNavigationSettled(e: unknown): e is NavigationEnd | NavigationCancel | NavigationError {
+  return e instanceof NavigationEnd || e instanceof NavigationCancel || e instanceof NavigationError;
+}
+
+/**
+ * Navigations the rebooted app starts on its own (a tab view selecting its default outlet)
+ * can supersede the replayed URL, so it is replayed again once the superseding one settles.
+ */
+async function navigateForward(router: Router, url: string): Promise<void> {
+  for (let attempt = 0; attempt < FORWARD_ATTEMPTS; attempt++) {
+    if (await router.navigateByUrl(url).catch(() => false)) {
+      return;
+    }
+    if (!router.getCurrentNavigation()) {
+      // Rejected (a guard, a missing route) rather than superseded.
+      return;
+    }
+    await new Promise<void>((resolve) =>
+      router.events.pipe(filter(isNavigationSettled), take(1)).subscribe(() => resolve()),
+    );
+  }
 }
 
 function endRestore(): void {

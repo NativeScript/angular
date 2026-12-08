@@ -83,6 +83,45 @@ describe('route restore', () => {
     expect(router.navigateByUrl).toHaveBeenCalledWith('/tabs/(home:feed//search:results)');
   });
 
+  it('replays a named-outlet URL again when the app supersedes it with its own navigation', async () => {
+    reboot('/tabs/(home:feed//search:results)');
+    route.hmrStartPath();
+    const { router, injector } = fakeRouter('/tabs');
+    router.navigated = true;
+    let current: object | null = null;
+    router.getCurrentNavigation = () => current;
+    router.navigateByUrl
+      .mockImplementationOnce(() => {
+        current = {};
+        return Promise.resolve(false);
+      })
+      .mockImplementationOnce(() => Promise.resolve(true));
+
+    route.routeParticipant(injector).restore(undefined);
+    await vi.waitFor(() => expect(router.navigateByUrl).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(router.navigateByUrl).toHaveBeenCalledTimes(1);
+
+    current = null;
+    router.events.next(new mocks.NavigationEnd());
+    await vi.waitFor(() => expect(router.navigateByUrl).toHaveBeenCalledTimes(2));
+    expect(router.navigateByUrl).toHaveBeenLastCalledWith('/tabs/(home:feed//search:results)');
+  });
+
+  it('does not replay again when the replayed URL is rejected', async () => {
+    reboot('/tabs/(home:feed)');
+    route.hmrStartPath();
+    const { router, injector } = fakeRouter('/tabs');
+    router.navigated = true;
+    router.navigateByUrl.mockImplementation(() => Promise.resolve(false));
+
+    route.routeParticipant(injector).restore(undefined);
+    await vi.waitFor(() => expect(router.navigateByUrl).toHaveBeenCalledTimes(1));
+    router.events.next(new mocks.NavigationEnd());
+    await Promise.resolve();
+    expect(router.navigateByUrl).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the restore window open until shortly after navigation settles', async () => {
     reboot('/detail/1');
     route.hmrStartPath();
