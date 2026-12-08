@@ -1,3 +1,7 @@
+## 4.0.1-next.1 (2026-12-08)
+
+This was a version bump only for zone-js to align it with other projects, there were no code changes.
+
 ## 4.0.1-next.0 (2026-12-08)
 
 ### 🚀 Features
