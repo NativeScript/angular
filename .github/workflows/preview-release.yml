@@ -26,6 +26,6 @@ jobs:
       - name: npm install
         run: npm install --force
       - name: Build packages
-        run: npx nx run-many -t build -p angular,zone-js
+        run: npx nx run-many -t build -p angular,zone-js,vite-angular
       - name: Publish preview packages
-        run: npx pkg-pr-new publish --compact ./dist/packages/angular ./dist/packages/zone-js
+        run: npx pkg-pr-new publish --compact ./dist/packages/angular ./dist/packages/zone-js ./dist/packages/vite-angular
