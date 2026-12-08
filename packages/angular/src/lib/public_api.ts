@@ -44,6 +44,22 @@ export * from './loading.service';
 export * from './detached-loader-utils';
 // export * from './router/router.module';
 export {
+  NATIVE_WINDOW,
+  NativeScriptWindow,
+  NativeScriptWindowRequest,
+  NativeWindowHost,
+  getWindowOfView,
+} from './window';
+export { NativeScriptWindowBootstrap, NativeScriptWindowContext, WindowAppRunOptions } from './window-run';
+export { BootstrapComponentOptions, bootstrapComponent } from './bootstrap-component';
+export {
+  NativeScriptAngularDevApi,
+  NsNgApplicationInfo,
+  NsNgDisposeOptions,
+  NsNgEvents,
+  NsNgWindowInfo,
+} from './dev-api';
+export {
   AppLaunchView,
   AppRunOptions,
   NgModuleEvent,
