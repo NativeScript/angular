@@ -15,7 +15,7 @@
         "commands": [
           "rm -rf dist/packages/vite-angular",
           "tsc -p packages/vite-angular/tsconfig.lib.json --outDir dist/packages/vite-angular --rootDir packages/vite-angular/src",
-          "cp packages/vite-angular/package.json packages/vite-angular/README.md dist/packages/vite-angular/"
+          "cp packages/vite-angular/package.json packages/vite-angular/README.md packages/vite-angular/LICENSE dist/packages/vite-angular/"
         ]
       }
     },
