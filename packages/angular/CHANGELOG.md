@@ -1,3 +1,7 @@
+## 22.0.3-next.0 (2026-12-08)
+
+This was a version bump only for angular to align it with other projects, there were no code changes.
+
 ## 22.1.0-next.1 (2026-12-08)
 
 ### 🩹 Fixes
