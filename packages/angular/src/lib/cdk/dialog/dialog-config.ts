@@ -58,5 +58,11 @@ export class NativeDialogConfig<D = any> {
 
   nativeOptions?: NativeShowModalOptions = {};
 
+  /**
+   * Under Vite HMR, reopen this component dialog after the app reboots for an
+   * edit. TemplateRef dialogs are not reopened.
+   */
+  preserveOnHmr?: boolean = false;
+
   // TODO(jelbourn): add configuration for lifecycle hooks, ARIA labelling.
 }

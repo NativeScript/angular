@@ -26,6 +26,13 @@
 		<string>LaunchScreen</string>
 		<key>UIRequiresFullScreen</key>
 		<true/>
+		<key>UIApplicationSceneManifest</key>
+		<dict>
+			<key>UIApplicationPreferredDefaultSceneSessionRole</key>
+			<string>UIWindowSceneSessionRoleApplication</string>
+			<key>UIApplicationSupportsMultipleScenes</key>
+			<false/>
+		</dict>
 		<key>UIRequiredDeviceCapabilities</key>
 		<array>
 			<string>armv7</string>

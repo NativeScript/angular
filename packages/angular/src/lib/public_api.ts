@@ -55,7 +55,20 @@ export {
   preAngularDisposal$,
   runNativeScriptAngularApp,
   ApplicationConfig,
+  prepareHmrReboot,
+  whenHmrRebootSettled,
+  requestNativeScriptAppRestart,
 } from './application';
+export type { HmrRebootResult } from './hmr-reboot-state';
+export {
+  ɵsetNativeScriptHmrExtension,
+  ɵgetNativeScriptHmrExtension,
+  isAngularHmrRestoringRoute,
+  getAngularHmrRestoringRoute,
+} from './hmr-extension';
+export type { NativeScriptHmrExtension, NativeScriptHmrDialogOpened } from './hmr-extension';
+export { HmrCacheService, configureHmrCache } from './hmr-cache';
+export type { HmrCacheOptions, HmrCacheScope } from './hmr-cache';
 export * from './element-registry';
 export * from './nativescript-xhr-factory';
 export {

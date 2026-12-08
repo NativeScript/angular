@@ -32,3 +32,6 @@ npm-debug.log
 
 package-lock.json
 !tools/**
+
+# Vite
+.ns-vite-build/

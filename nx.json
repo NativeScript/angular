@@ -73,7 +73,7 @@
       "pattern": "{projectName}@{version}"
     },
     "version": {
-      "preVersionCommand": "npx nx run-many -t build -p angular,zone-js",
+      "preVersionCommand": "npx nx run-many -t build -p angular,zone-js,vite-angular",
       "manifestRootsToUpdate": ["{projectRoot}", "dist/packages/{projectName}"],
       "updateDependents": "never"
     },
@@ -97,6 +97,18 @@
         "projects": ["zone-js"],
         "releaseTag": {
           "pattern": "zone-js@{version}"
+        },
+        "changelog": {
+          "createRelease": "github",
+          "renderOptions": {
+            "authors": false
+          }
+        }
+      },
+      "vite-angular": {
+        "projects": ["vite-angular"],
+        "releaseTag": {
+          "pattern": "vite-angular@{version}"
         },
         "changelog": {
           "createRelease": "github",

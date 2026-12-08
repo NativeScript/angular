@@ -1,0 +1,67 @@
+{
+  "name": "@nativescript/vite-angular",
+  "version": "8.4.0-next.4",
+  "description": "Angular for @nativescript/vite",
+  "homepage": "https://nativescript.org/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NativeScript/angular.git",
+    "directory": "packages/vite-angular"
+  },
+  "bugs": {
+    "url": "https://github.com/NativeScript/angular/issues"
+  },
+  "license": "MIT",
+  "keywords": [
+    "NativeScript",
+    "Angular",
+    "Vite"
+  ],
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    },
+    "./runtime": {
+      "types": "./runtime/index.d.ts",
+      "import": "./runtime/index.js",
+      "default": "./runtime/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@analogjs/vite-plugin-angular": "^3.0.1"
+  },
+  "peerDependencies": {
+    "@angular/build": "^21.0.0 || ^22.0.0",
+    "@angular/compiler-cli": "^21.0.0 || ^22.0.0",
+    "@nativescript/angular": ">=22.0.3-0",
+    "@nativescript/vite": ">=8.4.0-next.2",
+    "vite": "^8.3.0"
+  },
+  "nativescript": {
+    "vite": {
+      "flavor": "angular",
+      "config": {
+        "import": "angularConfig",
+        "from": "@nativescript/vite-angular"
+      },
+      "buildDependencies": [
+        {
+          "name": "@angular/build",
+          "versionFrom": [
+            "@angular-devkit/build-angular",
+            "@angular/core"
+          ]
+        },
+        {
+          "name": "vite"
+        }
+      ]
+    }
+  }
+}

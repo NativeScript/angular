@@ -12,6 +12,7 @@ import {
   Injector,
   NgZone,
   OnDestroy,
+  OnInit,
   Output,
   Type,
   ViewContainerRef,
@@ -109,7 +110,7 @@ registerElement('page-router-outlet', () => Frame);
   selector: 'page-router-outlet',
   standalone: true,
 }) // tslint:disable-line:directive-selector
-export class PageRouterOutlet implements OnDestroy, RouterOutletContract {
+export class PageRouterOutlet implements OnInit, OnDestroy, RouterOutletContract {
   private parentContexts = inject(ChildrenOutletContexts);
   private location = inject(ViewContainerRef);
   private locationStrategy = inject(NSLocationStrategy);
@@ -197,6 +198,30 @@ export class PageRouterOutlet implements OnDestroy, RouterOutletContract {
     parentContexts.onChildOutletCreated(this.name, <any>this);
 
     this.viewUtil = viewUtil;
+  }
+
+  ngOnInit(): void {
+    this.activateRouteFromContext();
+  }
+
+  /**
+   * An outlet created inside a route that is already active (its host view was rebuilt, as an HMR
+   * update does) gets no activation from the router, which skips unchanged routes. Like Angular's
+   * RouterOutlet, it activates the route its context already holds.
+   */
+  private activateRouteFromContext(): void {
+    if (this.isActivated) {
+      return;
+    }
+    const context = this.parentContexts.getContext(this.name);
+    if (!context?.route || context.attachRef) {
+      return;
+    }
+    // The outlet this one replaces removed its location state when it was destroyed.
+    if (!this.getOutlet(context.route.snapshot)) {
+      this.locationStrategy.replaceState(null, '', this.router.url, '');
+    }
+    this.activateWith(context.route, context.injector);
   }
 
   setActionBarVisibility(actionBarVisibility: string): void {
@@ -470,7 +495,7 @@ export class PageRouterOutlet implements OnDestroy, RouterOutletContract {
 
     const navOptions = {
       ...defaultNavOptions,
-      ...(this.router.getCurrentNavigation().extras || {}),
+      ...(this.router.getCurrentNavigation()?.extras || {}),
     } as ExtendedNavigationExtras;
     this.locationStrategy._beginPageNavigation(this.frame, navOptions);
     const isReplace = navOptions.replaceUrl && !navOptions.clearHistory;
