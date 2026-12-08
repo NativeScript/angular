@@ -12,7 +12,7 @@
         "tsConfig": "packages/zone-js/tsconfig.lib.json",
         "packageJson": "packages/zone-js/package.json",
         "main": "packages/zone-js/dist/index.ts",
-        "assets": ["packages/zone-js/*.md"]
+        "assets": ["packages/zone-js/*.md", { "input": ".", "glob": "LICENSE", "output": "." }]
       }
     },
     "lint": {

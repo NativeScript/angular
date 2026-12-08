@@ -10,7 +10,7 @@
     "url": "https://github.com/NativeScript/angular/issues"
   },
   "author": "NativeScript TSC",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "keywords": [
     "NativeScript",
     "Angular"
