@@ -11,12 +11,19 @@ import {
   Utils,
   View,
 } from '@nativescript/core';
-import { Observable, Subject } from 'rxjs';
+import { Observable } from 'rxjs';
+import { postAngularBootstrap$, preAngularDisposal$ } from './app-events';
 import { filter, map, take } from 'rxjs/operators';
 import { AppHostView } from './app-host-view';
+import { addApplicationListener, runSynchronously } from './bootstrap-sync';
+import { NgModuleReason, NsNgApplicationInfo, NsNgWindowInfo, nsngRegistry, publishDevApi } from './dev-api';
 import { NativeScriptLoadingService } from './loading.service';
 import { APP_ROOT_VIEW, DISABLE_ROOT_VIEW_HANDLING, NATIVESCRIPT_ROOT_MODULE_ID } from './tokens';
 import { NativeScriptDebug } from './trace';
+import { getWindowApi } from './window';
+import { runWindowsApp, WindowAppRunOptions } from './window-run';
+
+export type { NgModuleReason } from './dev-api';
 
 export interface AppLaunchView extends LayoutBase {
   // called when the animation is to begin
@@ -33,22 +40,8 @@ export function disableRootViewHanding(view: AppLaunchView) {
   view.__disable_root_view_handling = true;
 }
 
-export type NgModuleReason = 'hotreload' | 'applaunch' | 'appexit';
-
-export type NgModuleEvent =
-  | {
-      moduleType: 'main' | 'loading' | string;
-      reference: NgModuleRef<unknown> | ApplicationRef;
-      reason: NgModuleReason | string;
-    }
-  | {
-      moduleType: 'platform';
-      reference: PlatformRef;
-      reason: NgModuleReason | string;
-    };
-
-export const preAngularDisposal$ = new Subject<NgModuleEvent>();
-export const postAngularBootstrap$ = new Subject<NgModuleEvent>();
+export { postAngularBootstrap$, preAngularDisposal$ } from './app-events';
+export type { NgModuleEvent } from './app-events';
 
 /**
  * @deprecated
@@ -67,17 +60,20 @@ export const onAfterLivesync: Observable<{
   filter((v) => v.moduleType === 'main'),
   map((v) => ({ moduleRef: v.reference as NgModuleRef<any> })),
 );
-export interface AppRunOptions<T, K> {
+export interface AppRunOptions<T, K> extends WindowAppRunOptions {
   /**
-   * Runs when the app is launched or during HMR.
+   * Runs when the app is launched or during HMR, and renders in the application's first window.
    * May not run immediately if the app was started in background (e.g. push notification)
+   *
+   * Use `window` instead to render in several windows.
    * @param reason reason for bootstrap. @see {NgModuleReason}
    * @returns Promise to the bootstrapped NgModuleRef
    */
-  appModuleBootstrap: (reason: NgModuleReason) => Promise<NgModuleRef<T> | ApplicationRef>;
+  appModuleBootstrap?: (reason: NgModuleReason) => Promise<NgModuleRef<T> | ApplicationRef>;
   /**
    * Loads a custom NgModule for the loading screen.
    * This loads only if appModuleBootstrap doesn't resolve synchronously (e.g. async APP_INITIALIZER).
+   * Not used with `window`.
    * @param reason reason for bootstrap. @see {NgModuleReason}
    * @returns Promise to the bootstrapped NgModuleRef. Must resolve immediately (no async initialization)
    */
@@ -94,13 +90,7 @@ export interface AppRunOptions<T, K> {
   embedded?: boolean;
 }
 
-if (import.meta['webpackHot']) {
-  import.meta['webpackHot'].decline();
-  global.__onLiveSyncCore = () => {
-    Application.getRootView()?._onCssStateChange();
-    // all other changes are applied by runNativeScriptAngularApp
-  };
-}
+publishDevApi();
 
 function emitModuleBootstrapEvent<T>(
   ref: NgModuleRef<T> | ApplicationRef,
@@ -136,82 +126,6 @@ function destroyRef<T>(ref: PlatformRef | ApplicationRef | NgModuleRef<T>, name?
   }
 }
 
-function runZoneSyncTask(fn: () => void) {
-  if (typeof Zone === 'undefined') {
-    return;
-  }
-  const zone = Zone.current;
-  const task = zone.scheduleEventTask(
-    'sync_function',
-    fn,
-    {},
-    () => {
-      //
-    },
-    () => {
-      //
-    },
-  );
-  try {
-    // console.log(task.state);
-    task.invoke();
-    // zone.runTask(task);
-    // console.log(task.state);
-  } finally {
-    zone.cancelTask(task);
-  }
-}
-
-function ZoneCanWorkSync() {
-  let canRunSync = false;
-  runZoneSyncTask(() => {
-    Promise.resolve().then(() => (canRunSync = true));
-  });
-  return canRunSync;
-}
-
-/**
- * Tests if global.__drainMicrotaskQueue can be used to drain microtasks
- * Because of Zone.js, even though the native queue might be drained, zone microtasks might not be
- * @param makeTestDrain should it drain the current microtask queue to ensure the queue can be drained
- * @returns if global.__drainMicrotaskQueue can be called
- */
-function nativeQueueCanBeDrained(makeTestDrain: boolean) {
-  if (typeof (global as any).__drainMicrotaskQueue !== 'function') {
-    return false;
-  }
-  if (!makeTestDrain) {
-    return true;
-  }
-  let canRunSync = false;
-  Promise.resolve().then(() => (canRunSync = true));
-  (global as any).__drainMicrotaskQueue();
-  return canRunSync;
-}
-
-/**
- * Runs a function in the most synchronous way possible
- * @param fn function to run
- * @param done function to chain after done
- */
-function runSynchronously(fn: () => void, done?: () => void): void {
-  if (typeof Zone !== 'undefined' && ZoneCanWorkSync()) {
-    runZoneSyncTask(fn);
-    done?.();
-    return;
-  }
-  if (nativeQueueCanBeDrained(true)) {
-    fn();
-    (global as any).__drainMicrotaskQueue();
-    done?.();
-    return;
-  }
-  fn();
-  if (done) {
-    Utils.queueMacrotask(done);
-  }
-}
-
 export interface ApplicationConfig {
   /**
    * List of providers that should be available to the root component and all its children.
@@ -220,6 +134,13 @@ export interface ApplicationConfig {
 }
 
 export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
+  if (options.window) {
+    runWindowsApp(options);
+    return;
+  }
+  if (!options.appModuleBootstrap) {
+    throw new Error('runNativeScriptAngularApp needs either `appModuleBootstrap` or `window`.');
+  }
   let mainModuleRef: NgModuleRef<T> | ApplicationRef = null;
   let loadingModuleRef: NgModuleRef<K> | ApplicationRef;
   let platformRef: PlatformRef = null;
@@ -285,7 +206,10 @@ export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
     errorTextBox.color = new Color('red');
     setRootView(errorTextBox);
   };
+  let settled: Promise<{ error?: unknown }> = Promise.resolve({});
   const bootstrapRoot = (reason: NgModuleReason) => {
+    let settle: (result: { error?: unknown }) => void;
+    settled = new Promise((resolve) => (settle = resolve));
     try {
       bootstrapId = Date.now();
       const currentBootstrapId = bootstrapId;
@@ -316,12 +240,16 @@ export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
               bootstrapped = true;
               onMainBootstrap();
               emitModuleBootstrapEvent(ref, 'main', reason);
+              nsngRegistry.emit('bootstrapped', { reason, ref, window: null });
+              settle({});
               // bootstrapped component: (ref as any)._bootstrapComponents[0];
             },
             (err) => {
               bootstrapped = true;
               NativeScriptDebug.bootstrapLogError(`Error bootstrapping app module:\n${err.message}\n\n${err.stack}`);
               showErrorUI(err);
+              nsngRegistry.emit('bootstrapFailed', { reason, error: err, window: null });
+              settle({ error: err });
               throw err;
             },
           ),
@@ -420,6 +348,7 @@ export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
       );
     } catch (err) {
       NativeScriptDebug.bootstrapLogError(`Error in Bootstrap Function:\n${err.message}\n\n${err.stack}`);
+      settle({ error: err });
     }
   };
   const disposePlatform = (reason: NgModuleReason) => {
@@ -444,54 +373,46 @@ export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
     disposeLastModules('appexit');
   });
 
-  let oldAddEventListener;
-  if (typeof Zone !== 'undefined' && global.NativeScriptGlobals?.events?.[Zone.__symbol__('addEventListener')]) {
-    oldAddEventListener = global.NativeScriptGlobals.events.addEventListener;
-    global.NativeScriptGlobals.events.addEventListener =
-      global.NativeScriptGlobals.events[Zone.__symbol__('addEventListener')];
-  }
-  if (!options.embedded) {
-    Application.on(Application.launchEvent, launchCallback);
-  }
-  Application.on(Application.exitEvent, exitCallback);
-  if (oldAddEventListener) {
-    global.NativeScriptGlobals.events.addEventListener = oldAddEventListener;
-  }
-  if (import.meta['webpackHot']) {
-    // handle HMR Application.run
-    global['__dispose_app_ng_platform__'] = () => {
-      disposePlatform('hotreload');
-    };
-    global['__dispose_app_ng_modules__'] = () => {
-      disposeLastModules('hotreload');
-    };
-    global['__bootstrap_app_ng_modules__'] = () => {
-      bootstrapRoot('hotreload');
-    };
-    global['__cleanup_ng_hot__'] = () => {
-      Application.off(Application.launchEvent, launchCallback);
-      Application.off(Application.exitEvent, exitCallback);
-      disposeLastModules('hotreload');
-      disposePlatform('hotreload');
-    };
-    global['__reboot_ng_modules__'] = (shouldDisposePlatform: boolean = false) => {
-      disposeLastModules('hotreload');
-      if (shouldDisposePlatform) {
-        disposePlatform('hotreload');
+  const removeLaunchListener = options.embedded
+    ? () => undefined
+    : addApplicationListener(Application.launchEvent, launchCallback);
+  const removeExitListener = addApplicationListener(Application.exitEvent, exitCallback);
+
+  const { hot } = nsngRegistry.register({
+    disposeModules: disposeLastModules,
+    disposePlatform,
+    bootstrap: bootstrapRoot,
+    detach: () => {
+      removeLaunchListener();
+      removeExitListener();
+    },
+    settled: () => settled,
+    applications: () => {
+      const apps: NsNgApplicationInfo[] = [];
+      if (mainModuleRef) {
+        apps.push({ role: 'main', ref: mainModuleRef });
       }
-      bootstrapRoot('hotreload');
-    };
+      if (loadingModuleRef) {
+        apps.push({ role: 'loading', ref: loadingModuleRef });
+      }
+      return apps;
+    },
+    windows: () => {
+      if (!mainModuleRef) {
+        return [];
+      }
+      const info: NsNgWindowInfo = {
+        window: getWindowApi()?.primaryWindow ?? null,
+        componentRef: mainModuleRef instanceof ApplicationRef ? (mainModuleRef.components[0] ?? null) : null,
+        ref: mainModuleRef,
+      };
+      return [info];
+    },
+  });
+  const reason: NgModuleReason = hot ? 'hotreload' : 'applaunch';
 
-    if (!Application.hasLaunched()) {
-      Application.run();
-      return;
-    }
-    bootstrapRoot('hotreload');
-    return;
-  }
-
-  if (options.embedded) {
-    bootstrapRoot('applaunch');
+  if (options.embedded || Application.hasLaunched()) {
+    bootstrapRoot(reason);
   } else {
     Application.run();
   }
