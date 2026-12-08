@@ -56,6 +56,17 @@ function stripCssVarNamespace(input: string): string {
   return input.replace(CSS_VAR_NAMESPACE_REGEX, '');
 }
 
+function restyleRootViews(): void {
+  const roots = new Set<View>();
+  const add = (view: View | undefined) => view && roots.add(view);
+  add(Application.getRootView());
+  // `getWindows` is absent before @nativescript/core 9.1.
+  Application.getWindows?.().forEach((window) => add(window.rootView));
+  // Modal roots (nested ones included) sit outside every window's view tree.
+  [...roots].forEach((root) => (root._getRootModalViews() as View[]).forEach(add));
+  roots.forEach((root) => root._onCssStateChange());
+}
+
 function runInRootZone<T>(fn: () => T): T {
   if (typeof Zone === 'undefined') {
     return fn();
@@ -615,7 +626,7 @@ export class EmulatedRenderer extends NativeScriptRenderer {
 
   // External runtime styles (dev servers emit these for style HMR) are URLs the
   // server already scoped to the component; they arrive after the views exist,
-  // so the root view is restyled once they are applied.
+  // so every root view is restyled once they are applied.
   private loadExternalStyles(timestamp?: number): void {
     const urls = this.externalStyleUrls;
     if (!urls.length) return;
@@ -645,7 +656,7 @@ export class EmulatedRenderer extends NativeScriptRenderer {
           this.addStyles(this.inlineStyles, this.componentId);
         }
         this.externalStyles.forEach((css) => addScopedStyleToCss(css, this.styleTag));
-        Application.getRootView()?._onCssStateChange();
+        restyleRootViews();
       })
       .catch((err) =>
         NativeScriptDebug.rendererError(`Failed to load external styles for ${this.component.id}: ${err}`),
