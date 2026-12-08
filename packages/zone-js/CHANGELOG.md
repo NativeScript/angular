@@ -1,3 +1,17 @@
+## 4.0.1-next.0 (2026-12-08)
+
+### 🚀 Features
+
+- **vite-angular:** new @nativescript/vite-angular package ([a0041b8](https://github.com/NativeScript/angular/commit/a0041b8))
+- nx 23 and angular 22 ([#175](https://github.com/NativeScript/angular/pull/175))
+- angular 21.2.9 ([59c8899](https://github.com/NativeScript/angular/commit/59c8899))
+- Angular 21 ([#157](https://github.com/NativeScript/angular/pull/157))
+- NativeScript 9 for demo app ([#159](https://github.com/NativeScript/angular/pull/159))
+
+### 🩹 Fixes
+
+- **zone-js:** don't throw when patchMethod targets a module namespace ([#190](https://github.com/NativeScript/angular/pull/190))
+
 ## 4.0.0 (2025-06-01)
 
 ### 🚀 Features
