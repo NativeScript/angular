@@ -1,3 +1,17 @@
+## 22.1.0-next.0 (2026-12-08)
+
+### 🚀 Features
+
+- **vite-angular:** new @nativescript/vite-angular package ([a0041b8](https://github.com/NativeScript/angular/commit/a0041b8))
+- **angular:** HMR extension hooks for @nativescript/vite-angular ([9306a13](https://github.com/NativeScript/angular/commit/9306a13))
+- soft reboot hooks and HMR participants for Vite ([a1fc68e](https://github.com/NativeScript/angular/commit/a1fc68e))
+- Vite full reload via import.meta.hot, no dev globals ([6a3e3c7](https://github.com/NativeScript/angular/commit/6a3e3c7))
+- in-place component HMR under Vite ([e815cd1](https://github.com/NativeScript/angular/commit/e815cd1))
+
+### 🩹 Fixes
+
+- restore HMR participants after a failed reboot ([deaf49a](https://github.com/NativeScript/angular/commit/deaf49a))
+
 ## 22.0.2 (2026-10-23)
 
 ### 🩹 Fixes
