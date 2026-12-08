@@ -10,7 +10,7 @@ function setup() {
   const restored: Array<[string, string]> = [];
   const effects = {
     save: jest.fn((ref: Ref) => `state of ${ref.id}`),
-    whenStable: jest.fn<Promise<boolean>, [Ref]>(async () => true),
+    whenReady: jest.fn<Promise<boolean>, [Ref]>(async () => true),
     restore: jest.fn(async (ref: Ref, snapshots: string) => {
       restored.push([ref.id, snapshots]);
     }),
@@ -59,7 +59,7 @@ describe('HmrRebootState', () => {
     expect(app.run.rebooted).toBe(false);
     app.bootstrap();
     await expect(state.settled()).resolves.toBeUndefined();
-    expect(effects.whenStable).not.toHaveBeenCalled();
+    expect(effects.whenReady).not.toHaveBeenCalled();
   });
 
   it('is a no-op when no app is running', async () => {
@@ -211,7 +211,7 @@ describe('HmrRebootState', () => {
     let release: () => void;
     const { state, startApp, goodApp, effects, restored } = setup();
     await goodApp('app0');
-    effects.whenStable.mockImplementationOnce(() => new Promise<boolean>((resolve) => (release = () => resolve(true))));
+    effects.whenReady.mockImplementationOnce(() => new Promise<boolean>((resolve) => (release = () => resolve(true))));
     state.prepare();
     startApp('app1').bootstrap();
     await flush();
@@ -242,11 +242,11 @@ describe('HmrRebootState', () => {
     expect(effects.restore).toHaveBeenLastCalledWith({ id: 'app2' }, 'state of app0');
   });
 
-  it('skips the restore when the app is destroyed while waiting to be stable', async () => {
+  it('skips the restore when the app is destroyed while waiting to be ready', async () => {
     const { state, startApp, goodApp, effects } = setup();
     await goodApp('app0');
     state.prepare();
-    effects.whenStable.mockResolvedValueOnce(false);
+    effects.whenReady.mockResolvedValueOnce(false);
     startApp('app1').bootstrap();
     await state.settled();
     expect(effects.restore).not.toHaveBeenCalled();

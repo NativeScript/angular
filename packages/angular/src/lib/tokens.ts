@@ -40,7 +40,8 @@ export const NATIVESCRIPT_STYLE_BASE_URL = new InjectionToken<string | null>('Na
 /**
  * Carries state across a dev-server HMR reboot of the app: `save()` runs in the
  * old app before it is destroyed, `restore()` in the new app once it has
- * bootstrapped and settled. A snapshot is restored only into a participant with
+ * rendered its initial navigation (or is stable, without a router). Requests
+ * may still be in flight. A snapshot is restored only into a participant with
  * the same `key` and `version`. A participant that cannot restore its state may
  * call `requestNativeScriptAppRestart`.
  */
