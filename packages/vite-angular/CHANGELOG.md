@@ -1,3 +1,9 @@
+## 8.4.0-next.3 (2026-12-08)
+
+### 🩹 Fixes
+
+- **vite-angular:** accept @nativescript/angular 22.0.3-next ([8d35b1c](https://github.com/NativeScript/angular/commit/8d35b1c))
+
 ## 8.4.0-next.2 (2026-12-08)
 
 ### 🩹 Fixes
