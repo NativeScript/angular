@@ -19,10 +19,11 @@ import { angularConfig } from '@nativescript/vite-angular';
 export default defineConfig(({ mode }) => angularConfig({ mode }));
 ```
 
-`angularConfig({ mode, fileReplacements?, workspaceRoot? })`:
+`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck? })`:
 
 - `fileReplacements`: Angular CLI style replacements (`environment.ts` → `environment.prod.ts`), applied by the Angular compiler as well as Vite.
 - `workspaceRoot`: the root `fileReplacements` paths are relative to. Defaults to the monorepo root when there is one.
+- `typeCheck`: report TypeScript and template type errors while `ns run` serves the app with HMR. Defaults to `true`. An edit with a type error is rejected: the error shows in the terminal and on the device, and the app keeps running the last good code. `vite build` (release, or `--no-hmr`) does not type-check. `NS_VITE_TYPECHECK=off` or `--env.typecheck=off` turns it off for one run (`false` and `disabled` work too); `error` or `true` turns it back on. The CLI flag wins over the variable, which wins over the option.
 
 Set `NS_VITE_ANGULAR_LIVE_RELOAD=0` to turn in-place component updates off; every edit then restarts the app.
 
