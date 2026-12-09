@@ -17,13 +17,6 @@
     },
     "lint": {
       "executor": "@nx/eslint:lint"
-    },
-    "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/packages/zone-js"],
-      "options": {
-        "jestConfig": "packages/zone-js/jest.config.ts"
-      }
     }
   }
 }

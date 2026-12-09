@@ -18,4 +18,7 @@ export default [
     },
   },
   ...nx.configs['flat/javascript'],
+  {
+    ignores: ['**/vitest.config.*.timestamp*'],
+  },
 ];

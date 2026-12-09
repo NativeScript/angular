@@ -4,7 +4,7 @@
     "types": ["node"],
     "outDir": "../../dist/out-tsc"
   },
-  "exclude": ["**/*.spec.ts", "dist/**/*", "jest.config.ts"],
+  "exclude": ["**/*.spec.ts", "**/*.test.ts", "dist/**/*", "vitest.config.mts"],
   "include": ["**/*.ts"],
   "files": ["references.d.ts"]
 }
