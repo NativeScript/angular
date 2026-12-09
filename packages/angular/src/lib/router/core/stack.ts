@@ -345,8 +345,11 @@ export class NavigationStack {
    * template). It shows the pages below `host`'s page that the router navigates to, each as a page
    * of that frame. When the frame appears, the page the router already shows below `host`'s page
    * becomes its first page.
+   *
+   * Returns the outlet contexts the frame's outlet is registered in, which the injectors of the
+   * pages it creates get as their children's contexts, as a stock outlet's do.
    */
-  attachChildFrame(host: StackEntry, outlet: StackOutletHost): void {
+  attachChildFrame(host: StackEntry, outlet: StackOutletHost): ChildrenOutletContexts {
     const contexts = this.contextsBelow(host);
     if (!contexts) {
       throw new Error(`NativeScript router: the page of entry ${host.id} is not shown, so it cannot host a frame.`);
@@ -372,6 +375,7 @@ export class NavigationStack {
     if (context?.route && !outlet.isActivated) {
       outlet.activateWith(context.route, context.injector);
     }
+    return contexts;
   }
 
   /** Unbinds the outlet of a frame inside a page, when it goes away; the page keeps that frame's history. */
