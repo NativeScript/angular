@@ -896,6 +896,7 @@ describe('experimental router stacks on Frames', () => {
         expect(frameUrls(outlet)).toEqual(['/shell/a', '/shell/b/1']);
         expect(pagesOf(nested)).toEqual([a.page, b.page]);
         expect(router.url).toBe('/shell/b/1');
+        expect(b.extensions.canGoBackToPreviousPage()).toBe(true);
 
         expect(await root.back()).toBe(true);
         await root.whenSettled();
@@ -906,6 +907,7 @@ describe('experimental router stacks on Frames', () => {
         expect(pagesOf(frame)).toEqual([shell.page]);
         expect(one(FramePageA)).toBe(a);
         expect(router.url).toBe('/shell/a');
+        expect(a.extensions.canGoBackToPreviousPage()).toBe(false);
       },
       SPEC_TIMEOUT,
     );
