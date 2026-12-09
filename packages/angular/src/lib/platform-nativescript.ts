@@ -176,7 +176,15 @@ export const COMMON_PROVIDERS: StaticProvider[] = [
   { provide: PlatformLocation, useClass: DummyPlatformLocation, deps: [] },
 ];
 
-export const platformNativeScript = createPlatformFactory(platformCore, 'nativescriptDynamic', COMMON_PROVIDERS);
+const createNativeScriptPlatform = createPlatformFactory(platformCore, 'nativescriptDynamic', COMMON_PROVIDERS);
+
+/**
+ * Creates the NativeScript platform, or returns the one that exists. A new platform also gets
+ * the providers `nsng.dispose({ providers })` carries, so NgModule apps
+ * (`platformNativeScript().bootstrapModule(...)`) can inject them.
+ */
+export const platformNativeScript = (extraProviders: StaticProvider[] = []): PlatformRef =>
+  createNativeScriptPlatform([...extraProviders, ...nsngRegistry.carriedProviders()]);
 export interface BootstrapContext {
   platformRef?: PlatformRef;
   /**

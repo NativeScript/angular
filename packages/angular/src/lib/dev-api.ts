@@ -2,7 +2,7 @@ import {
   ApplicationRef,
   ComponentRef,
   NgModuleRef,
-  Provider,
+  StaticProvider,
   ɵresetCompiledComponents as resetCompiledComponents,
 } from '@angular/core';
 import { Application } from '@nativescript/core';
@@ -51,8 +51,11 @@ export interface NsNgDisposeOptions {
   /**
    * Providers added to every application bootstrapped through this package from now until
    * the next `dispose()`. Lets a dev integration hand state to the next run.
+   *
+   * Static, because NgModule apps get them from the platform injector: that also means a
+   * provider their own modules declare for the same token wins there.
    */
-  providers?: Provider[];
+  providers?: StaticProvider[];
 }
 
 /**
@@ -81,7 +84,9 @@ export interface NativeScriptAngularDevApi {
 
   /**
    * Resolves once the current (or, after `dispose()`, the next) run finished bootstrapping
-   * and its applications are stable, or after `timeout` ms. Never rejects.
+   * and its applications are stable. Never rejects. Within `timeout` ms: resolves to `{ error }`
+   * when no run started or a bootstrap failed or is still pending, and to the bootstrap's result
+   * when only the applications are not stable yet.
    */
   whenStable(options?: { timeout?: number }): Promise<{ error?: unknown }>;
 
@@ -106,6 +111,8 @@ export interface NsNgRun {
 
 type Listener = (data: unknown) => void;
 
+const TIMED_OUT = Symbol('timed out');
+
 interface Deferred<T> {
   promise: Promise<T>;
   resolve(value: T): void;
@@ -127,7 +134,7 @@ class NsNgRegistry {
   private hotRerunPending = false;
   private nextRun: Deferred<void> | null = null;
   private listeners = new Map<string, Set<Listener>>();
-  private carry: Provider[] = [];
+  private carry: StaticProvider[] = [];
   /** The content request of each open window, kept across runs to rebuild it on reboot. */
   readonly windowRequests = new Map<string, NativeScriptWindowRequest>();
 
@@ -145,7 +152,7 @@ class NsNgRegistry {
     return { hot };
   }
 
-  carriedProviders(): Provider[] {
+  carriedProviders(): StaticProvider[] {
     return this.carry;
   }
 
@@ -206,25 +213,38 @@ class NsNgRegistry {
 
   async whenStable(options: { timeout?: number } = {}): Promise<{ error?: unknown }> {
     const timeout = options.timeout ?? 5000;
+    let timer: ReturnType<typeof setTimeout>;
+    // One deadline for every wait: an entry module that throws before it calls
+    // `runNativeScriptAngularApp()` never registers a run.
+    const timedOut = new Promise<typeof TIMED_OUT>(
+      (resolve) => (timer = setTimeout(() => resolve(TIMED_OUT), timeout)),
+    );
     try {
       if (!this.current && this.hotRerunPending) {
         this.nextRun ??= deferred<void>();
-        await this.nextRun.promise;
+        if ((await Promise.race([this.nextRun.promise, timedOut])) === TIMED_OUT) {
+          return { error: new Error(`No app run started within ${timeout}ms of nsng.dispose().`) };
+        }
       }
       const run = this.current;
       if (!run) {
         return {};
       }
-      const result = await run.settled();
+      const result = await Promise.race([run.settled(), timedOut]);
+      if (result === TIMED_OUT) {
+        return { error: new Error(`The app did not finish bootstrapping within ${timeout}ms.`) };
+      }
       const stable = run
         .applications()
-        .map((app) => (app.ref instanceof ApplicationRef ? app.ref.whenStable() : Promise.resolve()));
-      let timer: ReturnType<typeof setTimeout>;
-      await Promise.race([Promise.all(stable), new Promise<void>((resolve) => (timer = setTimeout(resolve, timeout)))]);
-      clearTimeout(timer);
+        .map((app) =>
+          (app.ref instanceof ApplicationRef ? app.ref : app.ref.injector.get(ApplicationRef)).whenStable(),
+        );
+      await Promise.race([Promise.all(stable), timedOut]);
       return result;
     } catch (error) {
       return { error };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
