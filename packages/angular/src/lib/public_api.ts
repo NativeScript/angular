@@ -55,6 +55,7 @@ export { BootstrapComponentOptions, bootstrapComponent } from './bootstrap-compo
 export {
   NativeScriptAngularDevApi,
   NsNgApplicationInfo,
+  NsNgConfig,
   NsNgDisposeOptions,
   NsNgEvents,
   NsNgWindowInfo,

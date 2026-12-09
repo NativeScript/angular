@@ -6,6 +6,7 @@ import {
   ɵresetCompiledComponents as resetCompiledComponents,
 } from '@angular/core';
 import { Application } from '@nativescript/core';
+import { setStableModalHost } from './cdk/dialog/stable-modal-host';
 import { getWindowApi, NativeScriptWindow, NativeScriptWindowRequest } from './window';
 
 export type NgModuleReason = 'hotreload' | 'applaunch' | 'appexit' | 'windowclose';
@@ -89,6 +90,18 @@ export interface NativeScriptAngularDevApi {
 
   /** Re-applies CSS to the root view of every window. */
   refreshStyles(): void;
+
+  /** Development behaviour an integration opts into. Applies to dialogs opened afterwards. */
+  configure(options: NsNgConfig): void;
+}
+
+export interface NsNgConfig {
+  /**
+   * Present each `NativeDialog` component dialog through a stable outlet view instead of the
+   * component's first view, so an in-place component update (`ɵɵreplaceMetadata`) can replace
+   * that view while the dialog stays open. For integrations that run Angular's component HMR.
+   */
+  stableModalHost?: boolean;
 }
 
 /** @internal - what `runNativeScriptAngularApp()` registers for the dev API to drive. */
@@ -267,6 +280,11 @@ export function publishDevApi() {
     whenStable: (options) => nsngRegistry.whenStable(options),
     on: (event, callback) => nsngRegistry.on(event, callback),
     refreshStyles: () => nsngRegistry.refreshStyles(),
+    configure: (options) => {
+      if (options.stableModalHost !== undefined) {
+        setStableModalHost(options.stableModalHost);
+      }
+    },
   };
   if (g.nsng && g.nsng !== api) {
     console.warn('[@nativescript/angular] globalThis.nsng was already defined. Is @nativescript/angular loaded twice?');

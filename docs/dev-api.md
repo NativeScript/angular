@@ -24,6 +24,7 @@ const nsng = (globalThis as any).nsng as NativeScriptAngularDevApi | undefined;
 | `whenStable(options?)` | resolves when the current run, or after `dispose()` the next one, finished bootstrapping and is stable                              |
 | `on(event, callback)`  | subscribes to `beforeDispose`, `bootstrapped`, `bootstrapFailed`, `windowAttached`, `windowClosed`; returns an unsubscribe function |
 | `refreshStyles()`      | re-applies CSS to the root view of every window                                                                                     |
+| `configure(options)`   | opts into development behaviour, see below                                                                                          |
 
 ### `dispose({ reason?, disposePlatform?, providers? })`
 
@@ -36,6 +37,10 @@ Afterwards, the next `runNativeScriptAngularApp()` call, normally the entry modu
 ### `whenStable({ timeout? })`
 
 Waits for the bootstraps of the run, then for `ApplicationRef.whenStable()` of its applications, at most `timeout` ms (5000 by default). Never rejects: a failed bootstrap resolves to `{ error }`.
+
+### `configure({ stableModalHost? })`
+
+`stableModalHost: true` presents each `NativeDialog` component dialog through its outlet view instead of the component's first view. An in-place component update (`ɵɵreplaceMetadata`) recreates that first view, and a presented view can't be swapped, so integrations that run Angular's component HMR turn it on. The outlet's modal host props (`viewController` on iOS, `_dialogFragment` on Android) are copied onto the views inside it. It applies to dialogs opened afterwards, and only in development mode.
 
 ## HMR with it
 
