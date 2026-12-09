@@ -69,8 +69,12 @@ jobs:
         run: npm install --force
       - name: Install NativeScript CLI
         run: npm install -g nativescript@${{ env.NS_CLI_VERSION }}
+      - name: Install demo app dependencies
+        working-directory: apps/${{ env.TEST_PROJECT }}
+        timeout-minutes: 5
+        run: npm install --no-audit --no-fund
       - name: Test on iOS Simulator
-        run: npx nx test ${{ env.TEST_PROJECT }} ios --flags="--justlaunch --log=trace"
+        run: npx nx test ${{ env.TEST_PROJECT }} ios --flags="--justlaunch --disable-npm-install"
 
   test-android:
     name: Test (Android)
@@ -97,6 +101,10 @@ jobs:
         run: npm install --force
       - name: Install NativeScript CLI
         run: npm install -g nativescript@${{ env.NS_CLI_VERSION }}
+      - name: Install demo app dependencies
+        working-directory: apps/${{ env.TEST_PROJECT }}
+        timeout-minutes: 5
+        run: npm install --no-audit --no-fund
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -109,4 +117,4 @@ jobs:
           target: ${{ env.ANDROID_TARGET }}
           arch: ${{ env.ANDROID_ABI }}
           avd-name: ${{ env.EMULATOR_NAME }}
-          script: npx nx test ${{ env.TEST_PROJECT }} android --flags="--justlaunch"
+          script: npx nx test ${{ env.TEST_PROJECT }} android --flags="--justlaunch --disable-npm-install"
