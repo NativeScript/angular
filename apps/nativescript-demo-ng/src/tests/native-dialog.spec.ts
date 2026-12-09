@@ -1,4 +1,5 @@
 import {
+  AfterViewInit,
   Component,
   ElementRef,
   inject,
@@ -16,11 +17,11 @@ import {
   NativeScriptCommonModule,
   NSLocationStrategy,
 } from '@nativescript/angular';
-import { GridLayout, LayoutBase, View } from '@nativescript/core';
+import { Frame, GridLayout, isIOS, Label, LayoutBase, Page, View } from '@nativescript/core';
 import { firstValueFrom } from 'rxjs';
 
 import { FakeFrameService } from './ns-location-strategy.spec';
-import { closeRemainingModals, isPresentingModally, topRootModalView } from './test-utils.spec';
+import { closeRemainingModals, isPresentingModally, topRootModalView, waitUntil } from './test-utils.spec';
 
 @Component({
   selector: 'dialog-content-comp',
@@ -56,6 +57,37 @@ export class ModalEventsDialogComponent {
 }
 
 @Component({
+  selector: 'sized-dialog-comp',
+  template: `<GridLayout width="200" height="300"></GridLayout>`,
+  imports: [NativeScriptCommonModule],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+export class SizedDialogComponent {}
+
+@Component({
+  selector: 'frame-dialog-comp',
+  template: `<Frame #frame></Frame>`,
+  imports: [NativeScriptCommonModule],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+export class FrameDialogComponent implements AfterViewInit {
+  @ViewChild('frame', { static: true }) frame: ElementRef<Frame>;
+  label = new Label();
+
+  ngAfterViewInit() {
+    this.label.text = 'frame dialog content';
+    this.frame.nativeElement.navigate({
+      create: () => {
+        const page = new Page();
+        page.content = this.label;
+        return page;
+      },
+      animated: false,
+    });
+  }
+}
+
+@Component({
   selector: 'dialog-host-comp',
   template: `<GridLayout>
     <Label text="dialog host"></Label>
@@ -73,7 +105,14 @@ export class DialogHostComponent {
 describe('native-dialog', () => {
   beforeEach(() => {
     return TestBed.configureTestingModule({
-      imports: [DialogHostComponent, DialogContentComponent, ModalEventsDialogComponent, NativeScriptCommonModule],
+      imports: [
+        DialogHostComponent,
+        DialogContentComponent,
+        ModalEventsDialogComponent,
+        SizedDialogComponent,
+        FrameDialogComponent,
+        NativeScriptCommonModule,
+      ],
       providers: [{ provide: FrameService, useValue: new FakeFrameService() }, NSLocationStrategy],
     }).compileComponents();
   });
@@ -163,6 +202,35 @@ describe('native-dialog', () => {
     const next = ref.componentInstance.replaceRoot();
     expect(next.isLoaded).toBe(true);
     expect(topRootModalView()).toBe(presented);
+
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
+
+  it('sizes the presented view from the content root', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(SizedDialogComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(ref.afterOpened());
+    const presented = topRootModalView();
+    expect(presented.width).toBe(200);
+    expect(presented.height).toBe(300);
+    if (isIOS) {
+      const size = presented.viewController.preferredContentSize;
+      expect([size.width, size.height]).toEqual([200, 300]);
+    }
+
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
+
+  it('lays out a dialog whose content root is a Frame', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(FrameDialogComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(ref.afterOpened());
+    const label = ref.componentInstance.label;
+    await waitUntil(() => label.isLoaded && label.getActualSize().height > 0);
 
     const closed = firstValueFrom(ref.afterClosed());
     ref.close();
