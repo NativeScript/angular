@@ -333,6 +333,8 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 
 ## Your answers still to act on
 
+- **Undoing an in-place step (D6) still runs the stock pipeline.** The frame plan proposed restoring steps from their saved state as pages are. I kept D6 because it rests on your earlier call that an in-place navigation "is a route and should be treated as one", and steps involve nothing native. Native back in a frame pops pages, which are restored synchronously. Say if you want steps restored without the pipeline too.
+
 - **`clearHistory` (2026-11-18):** to be decided later; your expectation is "fully navigate, then drop the history of the frame; if the navigation fails, the stack is not cleared". That is what happens today (D14), except that the page shown before is destroyed during activation and recreated if activation fails.
 
 ### D49. A layer can show several stacks; a dialog is one layer
@@ -381,10 +383,44 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **Where:** `core/model.ts` (`StackNavigationExtras.outletExtras`), `core/outlets.ts` (`withOutletExtras`), `core/stack.ts`.
 - **Consequence to know:** named outlets stay separate stacks with their own routers, so the events show one navigation per stack.
 
+### D56. A frame inside a page belongs to the page's stack
+
+- **What (your call, 2026-12-09):** an unnamed `page-router-outlet` in a page's template is a frame of the same stack, not a stack of its own. One router navigates every frame of a stack: a navigation changes the page of the shallowest frame whose page differs (same routes, same URL and parameters), and only that frame gets a native operation. A change below the page of a frame that shows no frame inside it (a plain `router-outlet`) stays an in-place step of that page, with no second navigation: the plain outlet registers with the router like any outlet.
+- **Going back:** `back()` undoes the last step of the innermost page, else pops the innermost frame that has a page to go back to, asking that page's `canDeactivate` guards. A native back in a frame is followed synchronously, as in the stack's own frame. A page that leaves its frame takes the frames inside it, their pages and the stacks they declare with it.
+- **What I chose within that:**
+  - Absolute URLs from a page inside a frame resolve from the root of the stack (your answer): `navigateByUrl('/other')` from `/shell/b/1` pushes `/other` on the stack's own frame.
+  - A frame cannot show nothing: a navigation that leaves a frame without a page (`/shell/b/1` to `/shell`) replaces the page that shows the frame.
+  - A frame that is created again while its page stays (an `*ngIf` around the outlet) starts from the page it showed last; the pages it held before are dropped, since the native frame they were in is gone.
+  - Stacks declared by a page inside a frame take the parts of the URL that name them, like stacks of any page (D42); the part may be left with the page whose frame changed or with one around it.
+- **Where:** `core/stack.ts` (`planFor`, `attachChildFrame`, `detachChildFrame`, `chain`, `activatingIn`, `entriesIn`, `canNativePop(outlet)`), `core/model.ts` (`StackEntry.children`, `frameHost`, `depth`, `leaf`), `core/leaving.ts` (`pagePaths`).
+- **API change:** `StackEntry.url`/`state`/`snapshot` are those of the page the user sees below the entry (its `leaf`), which is the state of the whole stack while the entry is current. `stack.entries` is still the stack's own frame; `entry.children` is the frame inside an entry's page.
+
+### D57. A route is kept only when its URL and parameters are the same
+
+- **What:** a navigation keeps a component only when its route matches the same URL with the same parameters, and is not part of the page being replaced. Every other route gets a new component.
+- **Why:** pages that share route instances cannot both be shown again later from their saved state. With frames, two pages of a frame would otherwise share the routes around them in a way the restore could not undo.
+- **Consequence to know:** a parameter change below a page in a plain `router-outlet` (`/shell/item/1` to `/shell/item/2`) creates a new component instead of emitting on `paramMap`, unlike the stock default. Query parameter and fragment changes still keep the component.
+- **Where:** `core/stack-router.ts` (`StackReuseStrategy`).
+
+### D58. `clearHistory` resets the frame the navigation lands in
+
+- **What:** with frames, `clearHistory` makes the destination the only page of the frame whose page the navigation changes. When nothing changes, it is the innermost frame. With `[login, shell(a, b)]`, `navigate(['/shell/a'], { clearHistory: true })` leaves `[login, shell(a)]`; `navigate(['/other'], { clearHistory: true })` leaves `[other]`.
+- **Open:** you deferred `clearHistory` semantics (see "Your answers still to act on"). This is the reading that keeps it per frame, like `outletExtras` keeps it per stack (D55); clearing every frame from the stack's own down is the alternative.
+- **Where:** `core/stack.ts` (`planFor`, `onCommitted`).
+
+### D59. Showing a saved state again restores the routes it shares
+
+- **What:** the stock router moves a route it keeps for a new state to that state: `parent`, `children`, `pathFromRoot`, `snapshot`. When the stack shows a saved state again without the pipeline (going back), it moves those routes back and tells their observers (`queryParams`, `fragment`, `params`, `url`, `data`) of what changed, as the stock router does when it commits.
+- **Where:** `core/internals.ts` (`linkRouterState`), called by `core/stack.ts` (`show`).
+- **Consequence to know:** this relies on `_routerState`, `_futureSnapshot` and `_root`; a version that changes them fails loudly when a state is restored.
+- **Also fixed with it:** stored subtrees are re-attached outermost first. The stock code stores a page's descendants separately before the page itself, and re-attaching them first left a nested component detached after going back, with or without frames.
+
 ## Known gaps
 
 - **iOS: going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck.** A bug in `@nativescript/core` (`ui/page/index.ios`), still present on core `main`. `viewWillDisappear` records `_presentedViewController` whenever the page has a presented controller, meant for "this page disappears because it presented something". When the page instead disappears because the frame pushes another page over it while its modal is up, the flag is recorded anyway; when the frame later goes back to it, `viewDidAppear` sees the flag and skips `setCurrent` and the frame's queue, so the back never completes and every later navigation of that frame queues behind it. Fix proposed upstream in NativeScript/NativeScript#11648. The outlet has no clean way around it; the device spec for it is pending on iOS until that is released.
-- **A child stack cannot be routed with the parent's absolute URLs from inside one of its own pages.** `inject(Router)` there is the child's router, which does not know `/home`. Use the parent's router (`stack.parent.router`) or `relativeTo` a route of the parent.
+- **A named child stack cannot be routed with the parent's absolute URLs from inside one of its own pages.** `inject(Router)` there is the child's router, which does not know `/home`. Use the parent's router (`stack.parent.router`) or `relativeTo` a route of the parent. Frames inside pages (D56) share the stack's router, so this does not apply to them.
+- **In-place steps a page takes before the frame inside it registers** cannot be undone by `back()` once the frame exists; the frame starts from the state shown then. An outlet registers during the first change detection of its page, so this only happens if something navigates in between.
+- **The NativeScript outlet does not run frames inside pages yet.** The core supports them (D56); `PageStackOutlet` still creates a separate stack for an unnamed nested outlet.
 - **`Frame.topmost()` can be a hidden frame.** `@nativescript/core` moves a frame to the top of its frame stack when it is navigated, even while unloaded, so after navigating a covered child stack (C8) the "topmost" frame is that hidden one. This affects Android's own back handling and anything that falls back to `Frame.topmost()`, including the dialog services.
 - **Android: a frame removed from the view tree before its first page's fragment transaction runs crashes the app** (`No view found for id … for fragment …`). A bug in `@nativescript/core`: `Frame._navigateCore` commits the page fragment asynchronously into the frame's own view, and teardown detaches that view without running or cancelling the pending transaction. It shows when a dialog containing a frame is closed right after it opened, router or not. The outlet works around it for its own frames by running the pending transaction in `ngOnDestroy` (D47); a plain `<Frame>` in a dialog still crashes. Fix proposed upstream in NativeScript/NativeScript#11649; D47 can go once it is released.
 - **Android below API 33, predictive back, and activity recreation** (rotation, process death) have not been run.
