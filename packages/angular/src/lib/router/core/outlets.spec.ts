@@ -127,6 +127,30 @@ describe('a parent routing its child stacks', () => {
     expect(feed.router.url).toBe('/list');
   });
 
+  it('is one navigation from the caller: a new page whose tab starts at the outlet URL', async () => {
+    const root = open({ routes });
+    await root.navigateByUrl('/other');
+    const created = homeDeclares(root, [{ name: 'feed', initialUrl: 'list' }]);
+
+    await expect(root.router.navigate(['/home', { outlets: { feed: ['post', 7] } }])).resolves.toBe(true);
+    await flush();
+
+    const [feed] = created;
+    expect(feed.entries.map((entry) => feed.router.serializeUrl(entry.url))).toEqual(['/post/7']);
+  });
+
+  it('applies per-outlet options to the navigation of the stack an outlet addresses', async () => {
+    const { root, feed } = await home();
+    await root.router.navigateByUrl('/home/(feed:post/4)');
+    expect(feed.entries.length).toBe(2);
+
+    await root.router.navigate(['/home', { outlets: { feed: ['list'] } }], {
+      outletExtras: { feed: { clearHistory: true } },
+    } as object);
+
+    expect(feed.entries.map((entry) => feed.router.serializeUrl(entry.url))).toEqual(['/list']);
+  });
+
   it('keeps the stacks a URL leaves out', async () => {
     const { root, feed, side } = await home();
     await side.navigateByUrl('/b');

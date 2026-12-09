@@ -1,4 +1,5 @@
 import { PRIMARY_OUTLET, Route, Routes, UrlSegmentGroup, UrlTree, ɵEmptyOutletComponent } from '@angular/router';
+import type { StackNavigationExtras } from './model';
 
 /**
  * Named outlets in a URL address other stacks: a stack only ever handles the primary outlets of a
@@ -18,6 +19,20 @@ export interface OutletPart {
   readonly atRoot: boolean;
   /** The URL the addressed stack navigates to. */
   readonly url: UrlTree;
+  /** Options for that navigation. */
+  readonly extras?: StackNavigationExtras;
+}
+
+/** Gives each part the options `extras.outletExtras` has for it, by outlet key first, then by name. */
+export function withOutletExtras(parts: OutletPart[], extras: StackNavigationExtras | undefined): OutletPart[] {
+  const byOutlet = extras?.outletExtras;
+  if (!byOutlet) {
+    return parts;
+  }
+  return parts.map((part) => {
+    const own = byOutlet[part.key] ?? (part.name !== null ? byOutlet[part.name] : undefined);
+    return own ? { ...part, extras: own } : part;
+  });
 }
 
 export function parseOutletKey(key: string): { name: string | null; id: string | null } {

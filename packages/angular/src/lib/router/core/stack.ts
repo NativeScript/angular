@@ -36,7 +36,7 @@ import {
 } from './internals';
 import { GuardTrigger, NavigationContext } from './context';
 import { collectDeactivationChecks, runDeactivationChecks, samePage } from './leaving';
-import { composeOutlets, OutletPart, outletKey, splitOutlets } from './outlets';
+import { composeOutlets, OutletPart, outletKey, splitOutlets, withOutletExtras } from './outlets';
 import type { Layer, NavigationManager, StackOptions } from './manager';
 import {
   EntryStep,
@@ -211,7 +211,7 @@ export class NavigationStack {
    */
   start(initialUrl = ''): Promise<boolean> {
     const part = this.host ? this.host.stack.take(this.host, this) : this.manager.takeRootPart(this);
-    return this.navigateByUrl(part?.url ?? initialUrl);
+    return part ? this.navigateByUrl(part.url, part.extras) : this.navigateByUrl(initialUrl);
   }
 
   get entries(): readonly StackEntry[] {
@@ -439,8 +439,8 @@ export class NavigationStack {
 
   private onRouterEvent(event: unknown): void {
     if (event instanceof NavigationSkipped) {
-      const initialUrl = this.router.currentNavigation()?.initialUrl;
-      const parts = initialUrl ? splitOutlets(initialUrl).parts : [];
+      const navigation = this.router.currentNavigation();
+      const parts = navigation ? withOutletExtras(splitOutlets(navigation.initialUrl).parts, navigation.extras) : [];
       if (event.code === NavigationSkippedCode.IgnoredSameUrlNavigation && parts.length > 0) {
         this.router.forward(this.forwardNow(parts));
       }
@@ -449,10 +449,13 @@ export class NavigationStack {
       this.leaving?.cancel();
       this.inPlace = false;
       this.undoingStep = this.undoRequested ? event.id : null;
-      const initialUrl = this.router.currentNavigation()?.initialUrl;
-      this.incoming = initialUrl ? splitOutlets(initialUrl).parts : [];
+      const navigation = this.router.currentNavigation();
+      this.incoming = navigation ? withOutletExtras(splitOutlets(navigation.initialUrl).parts, navigation.extras) : [];
     } else if (event instanceof RoutesRecognized) {
-      const redirected = splitOutlets(this.router.parseUrl(event.urlAfterRedirects)).parts;
+      const redirected = withOutletExtras(
+        splitOutlets(this.router.parseUrl(event.urlAfterRedirects)).parts,
+        this.router.currentNavigation()?.extras,
+      );
       if (redirected.length > 0) {
         dropNamedOutlets(event.state);
         const keys = new Set(redirected.map((part) => part.key));
@@ -570,7 +573,7 @@ export class NavigationStack {
         ),
       );
     }
-    return Promise.all(targets.map(({ part, stack }) => stack!.navigateByUrl(part.url))).then((results) =>
+    return Promise.all(targets.map(({ part, stack }) => stack!.navigateByUrl(part.url, part.extras))).then((results) =>
       results.some(Boolean),
     );
   }
@@ -581,7 +584,7 @@ export class NavigationStack {
       const stack = this.targetOf(entry, part);
       if (stack) {
         entry.pendingOutlets.delete(key);
-        stack.navigateByUrl(part.url).catch((error) => {
+        stack.navigateByUrl(part.url, part.extras).catch((error) => {
           console.error(`NativeScript router: navigating stack '${stack.id}' to the outlet '${key}' failed.`, error);
         });
       }

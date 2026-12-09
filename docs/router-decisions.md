@@ -375,6 +375,12 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **Where:** `core/provide.ts` (`STACK_ROUTES`, `provideStackRoutes`); `page-stack-outlet.ts`.
 - **Consequence to know:** these route sets have no name unless the outlet has one, so a parent cannot address them through the URL (D42). They are navigated by their own router, `RouterExtensions` in their pages, or `relativeTo` one of their routes.
 
+### D55. Per-outlet options for the stacks a URL addresses
+
+- **What (from your example, 2026-12-09):** `navigate(['/home', { outlets: { tab1: ['welcome'] } }])` is one call: the parent navigates to the page, and on a new page `tab1` starts directly at `welcome`, each stack running its own guards once. Options for an addressed stack go in `outletExtras`, keyed by the outlet as written or by stack name: `{ outletExtras: { tab1: { clearHistory: true } } }`.
+- **Where:** `core/model.ts` (`StackNavigationExtras.outletExtras`), `core/outlets.ts` (`withOutletExtras`), `core/stack.ts`.
+- **Consequence to know:** named outlets stay separate stacks with their own routers, so the events show one navigation per stack.
+
 ## Known gaps
 
 - **iOS: going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck.** A bug in `@nativescript/core` (`ui/page/index.ios`), still present on core `main`. `viewWillDisappear` records `_presentedViewController` whenever the page has a presented controller, meant for "this page disappears because it presented something". When the page instead disappears because the frame pushes another page over it while its modal is up, the flag is recorded anyway; when the frame later goes back to it, `viewDidAppear` sees the flag and skips `setCurrent` and the frame's queue, so the back never completes and every later navigation of that frame queues behind it. Fix proposed upstream in NativeScript/NativeScript#11648. The outlet has no clean way around it; the device spec for it is pending on iOS until that is released.

@@ -13,6 +13,11 @@ import type {
 export interface StackNavigationExtras extends NavigationBehaviorOptions {
   /** Makes the destination the only entry of the stack. */
   clearHistory?: boolean;
+  /**
+   * Options for the navigations of the stacks a URL addresses through named outlets, keyed by the
+   * outlet as written in the URL or by stack name: `{ tab1: { clearHistory: true } }`.
+   */
+  outletExtras?: Record<string, StackNavigationExtras>;
 }
 
 /** One router state an entry has shown. An entry gains a step for each navigation that stays on its page. */
