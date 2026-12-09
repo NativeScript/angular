@@ -38,11 +38,17 @@ export interface DetachedRoute {
 }
 
 /**
- * One page of a stack. Page entries never share `ActivatedRoute` instances with each other, so an
- * entry that is covered keeps showing its own state until it is returned to.
+ * One page of a stack, in the stack's own frame or in a frame shown inside one of its pages (an
+ * unnamed `page-router-outlet` in the page's template). Page entries never share `ActivatedRoute`
+ * instances with each other, so an entry that is covered keeps showing its own state until it is
+ * returned to.
  */
 export class StackEntry {
-  /** @internal */
+  /**
+   * In-place states of this page, oldest first: navigations that changed no frame's page.
+   *
+   * @internal
+   */
   readonly steps: EntryStep[];
   /** @internal */
   readonly detached: DetachedRoute[] = [];
@@ -66,30 +72,59 @@ export class StackEntry {
    * @internal
    */
   readonly pendingOutlets = new Map<string, OutletPart>();
+  /**
+   * The pages of the frame shown inside this entry's page, oldest first. They belong to this entry
+   * and go with it.
+   *
+   * @internal
+   */
+  readonly children: StackEntry[] = [];
+  /**
+   * What shows the frame inside this entry's page, while it exists.
+   *
+   * @internal
+   */
+  childFrame: StackOutletHost | null = null;
+  /** 0 for a page of the stack's own frame, 1 for a page of a frame inside one of those, and so on. */
+  readonly depth: number;
 
   constructor(
     readonly id: number,
     /** Known from the moment the entry is created, before it is part of the stack's history. */
     readonly stack: NavigationStack,
     first: EntryStep,
+    /** The entry whose page shows the frame this entry is a page of; `null` in the stack's own frame. */
+    readonly frameHost: StackEntry | null = null,
   ) {
     this.steps = [first];
+    this.depth = frameHost ? frameHost.depth + 1 : 0;
   }
 
+  /** The latest in-place state of this page itself. */
   get current(): EntryStep {
     return this.steps[this.steps.length - 1];
   }
 
+  /**
+   * The entry the user sees below this one: the current page of the frame inside this page, of the
+   * frame inside that one, and so on; this entry when its page shows no frame. Its state is the state
+   * of the whole stack whenever this entry is current.
+   */
+  get leaf(): StackEntry {
+    const child = this.children[this.children.length - 1];
+    return child ? child.leaf : this;
+  }
+
   get url(): UrlTree {
-    return this.current.url;
+    return this.leaf.current.url;
   }
 
   get state(): RouterState {
-    return this.current.state;
+    return this.leaf.current.state;
   }
 
   get snapshot(): RouterStateSnapshot {
-    return this.current.state.snapshot;
+    return this.leaf.current.state.snapshot;
   }
 
   get transient(): boolean {
@@ -121,5 +156,8 @@ export interface StackPresenter {
   perform(operation: NativeOperation): void | Promise<void>;
 }
 
-/** What shows a stack: the outlet its pages are created in, which also drives the native side. */
+/**
+ * What shows a frame of a stack (its own, or one inside one of its pages): the outlet its pages are
+ * created in, which also drives the native side.
+ */
 export type StackOutletHost = RouterOutletContract & StackPresenter;

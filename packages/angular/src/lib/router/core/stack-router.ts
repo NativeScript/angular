@@ -14,6 +14,7 @@ import {
 import { merge, Observable, Subject } from 'rxjs';
 import { CommittedNavigation, RouterInternals, StockStateManager } from './internals';
 import { splitOutlets } from './outlets';
+import { sameParamsAndUrl } from './leaving';
 
 /**
  * The stock router of one stack. Navigations the stack performs without the stock pipeline (going
@@ -162,17 +163,21 @@ export class StackLocationStrategy extends LocationStrategy {
 
 /** What the stack tells the stock activation code about the navigation in flight. */
 export interface ReuseHost {
-  /** The navigation stays on the current page, so routes are reused as on the web. */
-  staysOnPage(): boolean;
-  /** The page being left stays in the stack and has to be kept alive. */
+  /**
+   * Whether a route of the current state may be kept for the navigation in flight. Routes of a page
+   * that is being replaced in its frame never are, and neither is anything below them.
+   */
+  mayReuse(curr: ActivatedRouteSnapshot): boolean;
+  /** The page being left stays in its frame's history and has to be kept alive. */
   keepsOrigin(): boolean;
   storeDetached(route: ActivatedRouteSnapshot, handle: DetachedRouteHandle): void;
 }
 
 /**
- * A navigation to another page builds a tree that shares nothing with the current one, root
- * included: reusing the root would be the precondition for reusing anything below it. Nothing is
- * ever re-attached by the stock pipeline; returning to an entry is the stack's job.
+ * A route is kept only when it matches the same URL with the same parameters, and only outside the
+ * page that is being replaced: a page that changes shares nothing with the one before it, so either
+ * can be shown again later by pointing the router at its saved state. Nothing is ever re-attached by
+ * the stock pipeline; returning to a page is the stack's job.
  */
 export class StackReuseStrategy extends BaseRouteReuseStrategy {
   constructor(private readonly host: ReuseHost) {
@@ -180,7 +185,7 @@ export class StackReuseStrategy extends BaseRouteReuseStrategy {
   }
 
   override shouldReuseRoute(future: ActivatedRouteSnapshot, curr: ActivatedRouteSnapshot): boolean {
-    return this.host.staysOnPage() && super.shouldReuseRoute(future, curr);
+    return super.shouldReuseRoute(future, curr) && sameParamsAndUrl(future, curr) && this.host.mayReuse(curr);
   }
 
   override shouldDetach(): boolean {

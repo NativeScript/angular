@@ -190,6 +190,25 @@ export function dropNamedOutlets(state: RouterStateSnapshot): void {
   }
 }
 
+/**
+ * Makes the routes of `state` navigate (`parent`, `children`, `pathFromRoot`, ...) within `state`
+ * again. A route the stock router kept for a later navigation is linked to that navigation's state;
+ * showing `state` again without the pipeline has to link it back, as committing it did.
+ */
+export function linkRouterState(state: RouterState): void {
+  const link = (node: { value: Loose; children: unknown[] }) => {
+    node.value['_routerState'] = state;
+    node.children.forEach((child) => link(child as typeof node));
+  };
+  const root = (state as unknown as Loose)['_root'];
+  if (!root || !('_routerState' in root.value)) {
+    throw new Error(
+      `NativeScript router: @angular/router ${VERSION.full} no longer links routes to their state the way this router expects.`,
+    );
+  }
+  link(root);
+}
+
 export function readDetachedSubtree(handle: DetachedRouteHandle): DetachedSubtree {
   return handle as DetachedSubtree;
 }

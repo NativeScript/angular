@@ -19,6 +19,7 @@ import {
   RedirectCommand,
   Router,
   RouteReuseStrategy,
+  RouterStateSnapshot,
   Routes,
   ROUTES,
   RoutesRecognized,
@@ -29,13 +30,14 @@ import { firstValueFrom, Observable } from 'rxjs';
 import {
   CommittedNavigation,
   dropNamedOutlets,
+  linkRouterState,
   nextNavigationId,
   readDetachedSubtree,
   stateManagerOf,
   StockStateManager,
 } from './internals';
 import { GuardTrigger, NavigationContext } from './context';
-import { collectDeactivationChecks, runDeactivationChecks, samePage } from './leaving';
+import { collectDeactivationChecks, pagePaths, runDeactivationChecks, samePagePath } from './leaving';
 import { composeOutlets, OutletPart, outletKey, splitOutlets, withOutletExtras } from './outlets';
 import type { Layer, NavigationManager, StackOptions } from './manager';
 import {
@@ -54,21 +56,36 @@ import {
   StackUrlHandlingStrategy,
 } from './stack-router';
 
+/**
+ * Where the navigation in flight lands: in place on the current page (`level` null), or as a new
+ * page of the frame at depth `level`, the shallowest frame whose page it changes.
+ */
+interface Plan {
+  readonly level: number | null;
+  /** The frame's entries: the stack's own history, or the children of `host`. */
+  readonly host: StackEntry | null;
+  /** The first route of the page being replaced in the current state; it and everything below are not kept. */
+  readonly replaced: ActivatedRouteSnapshot | null;
+}
+
 /** A navigation whose state the router has taken on, between the commit and the end of activation. */
 type Commit = (
   | { readonly kind: 'step'; readonly step: EntryStep; readonly origin: StackEntry }
   | {
       readonly kind: 'push' | 'replace' | 'reset';
       readonly step: EntryStep;
+      /** The current page of the frame being navigated, if it has one. */
       readonly origin: StackEntry | undefined;
       readonly entry: StackEntry;
+      /** The entry whose page shows the frame, or `null` for the stack's own frame. */
+      readonly host: StackEntry | null;
     }
 ) & {
   /** The parts of the URL addressed to stacks of the page, left with the page for those stacks to take. */
   readonly outlets: readonly OutletPart[];
 };
 
-/** A router-initiated removal of the top entry that is waiting for its `canDeactivate` guards. */
+/** A router-initiated removal of the top entry of a frame that is waiting for its `canDeactivate` guards. */
 class Leaving {
   cancelled = false;
   readonly settled: Promise<null>;
@@ -85,12 +102,15 @@ class Leaving {
 }
 
 /**
- * One linear history, driven by a stock `Router` of its own.
+ * One navigation history, driven by a stock `Router` of its own, shown in the stack's own frame and
+ * in the frames inside its pages (an unnamed `page-router-outlet` in a page's template). One router
+ * navigates all of them: a navigation changes the page of the shallowest frame whose page differs,
+ * and only that frame gets a native operation.
  *
- * Forward navigations run through the stock pipeline. Returning to an entry never does: the
- * pipeline would run the guards and resolvers of the entry again and could only do so
- * asynchronously, while a native back has already happened. The stack restores the router to the
- * state the entry was left in and re-attaches what the stock activation code detached.
+ * Forward navigations run through the stock pipeline. Returning to a page never does: the pipeline
+ * would run the guards and resolvers of the page again and could only do so asynchronously, while a
+ * native back has already happened. The stack restores the router to the state the page was left in
+ * and re-attaches what the stock activation code detached.
  */
 export class NavigationStack {
   readonly name: string | null;
@@ -108,15 +128,16 @@ export class NavigationStack {
   private readonly contexts: ChildrenOutletContexts;
   private readonly stateManager: StockStateManager;
   private readonly history: StackEntry[] = [];
+  /** The frames inside pages of this stack, and the entry whose page shows each. */
+  private readonly childFrames = new Map<StackOutletHost, StackEntry>();
 
-  /** Whether the stock navigation in flight stays on the page of the top entry. */
-  private inPlace = false;
+  private plan: Plan | null = null;
   private commit: Commit | null = null;
-  /** Id of the stock navigation that undoes the last in-place step of the top entry. */
+  /** Id of the stock navigation that undoes the last in-place step of the current page. */
   private undoingStep: number | null = null;
   private undoRequested = false;
   private leaving: Leaving | null = null;
-  /** Entry the stack is putting back on top without the stock pipeline. */
+  /** Entry the stack is putting back without the stock pipeline. */
   private restoring: StackEntry | null = null;
   private operations: Promise<void> = Promise.resolve();
   private presenter: StackPresenter | null = null;
@@ -169,7 +190,7 @@ export class NavigationStack {
         {
           provide: RouteReuseStrategy,
           useValue: new StackReuseStrategy({
-            staysOnPage: () => this.inPlace,
+            mayReuse: (curr) => this.mayReuse(curr),
             keepsOrigin: () => this.commit?.kind === 'push',
             storeDetached: (snapshot, handle) => this.storeDetached(snapshot, handle),
           }),
@@ -192,11 +213,13 @@ export class NavigationStack {
   }
 
   /**
-   * The URL of this stack with the URLs of the stacks shown inside its current page as named
+   * The URL of this stack with the URLs of the stacks shown inside its current pages as named
    * outlets, keyed by name and id. For the root stack, the named layers too.
    */
   get urlTree(): UrlTree {
-    const below = (this.top?.embedded ?? []).map((stack) => ({ key: outletKey(stack), url: stack.urlTree }));
+    const below = this.chain
+      .flatMap((entry) => entry.embedded)
+      .map((stack) => ({ key: outletKey(stack), url: stack.urlTree }));
     const atRoot = this.manager.isRoot(this)
       ? this.manager.layerStacks
           .filter((stack) => stack !== this && stack.name !== null)
@@ -214,12 +237,30 @@ export class NavigationStack {
     return part ? this.navigateByUrl(part.url, part.extras) : this.navigateByUrl(initialUrl);
   }
 
+  /** The pages of the stack's own frame, oldest first. */
   get entries(): readonly StackEntry[] {
     return this.history;
   }
 
+  /** The current page of the stack's own frame. */
   get top(): StackEntry | undefined {
     return this.history[this.history.length - 1];
+  }
+
+  /**
+   * The current page of each frame, outermost first: the top of the stack's own frame, then the
+   * current page of the frame inside it, and so on.
+   */
+  get chain(): StackEntry[] {
+    const chain: StackEntry[] = [];
+    for (
+      let entry = this.top;
+      entry;
+      entry = entry.childFrame ? entry.children[entry.children.length - 1] : undefined
+    ) {
+      chain.push(entry);
+    }
+    return chain;
   }
 
   get url(): string {
@@ -231,25 +272,44 @@ export class NavigationStack {
     return this.router.ownEvents;
   }
 
-  /**
-   * The entry whose page the outlet is being asked to create or show right now: the one a
-   * navigation is committing, the one the stack is returning to, or otherwise the top one.
-   */
+  /** The entry the stack's own outlet is being asked to create or show right now. */
   get activating(): StackEntry | undefined {
-    if (this.restoring) {
+    return this.activatingIn(this.presenter as StackOutletHost | null);
+  }
+
+  /**
+   * The entry whose page `outlet` is being asked to create or show right now: the one a navigation
+   * is committing in that frame, the one the stack is returning to there, or otherwise the frame's
+   * current page.
+   */
+  activatingIn(outlet: StackOutletHost | null): StackEntry | undefined {
+    const host = (outlet && this.childFrames.get(outlet)) ?? null;
+    if (this.restoring && this.restoring.frameHost === host) {
       return this.restoring;
     }
-    return this.commit && this.commit.kind !== 'step' ? this.commit.entry : this.top;
+    const commit = this.commit;
+    if (commit && commit.kind !== 'step' && commit.host === host) {
+      return commit.entry;
+    }
+    const list = host ? host.children : this.history;
+    return list[list.length - 1];
+  }
+
+  /** The pages of the frame `outlet` shows, oldest first. */
+  entriesIn(outlet: StackOutletHost): readonly StackEntry[] {
+    const host = this.childFrames.get(outlet);
+    return host ? host.children : this.history;
   }
 
   canGoBack(): boolean {
-    const top = this.top;
-    return this.history.length > 1 || (!!top && top.steps.length > 1);
+    const chain = this.chain;
+    const leaf = chain[chain.length - 1];
+    return (!!leaf && leaf.steps.length > 1) || chain.some((entry) => this.frameOf(entry).length > 1);
   }
 
   /**
-   * Binds the outlet that shows this stack. Pages are created in it and native operations are
-   * handed to it, starting with the ones that were queued while there was no outlet.
+   * Binds the outlet that shows this stack's own frame. Pages are created in it and native
+   * operations are handed to it, starting with the ones that were queued while there was no outlet.
    */
   attachOutlet(outlet: StackOutletHost): void {
     this.contexts.onChildOutletCreated(PRIMARY_OUTLET, outlet);
@@ -280,6 +340,47 @@ export class NavigationStack {
     }
   }
 
+  /**
+   * Binds the outlet of the frame inside `host`'s page (an unnamed `page-router-outlet` in its
+   * template). It shows the pages below `host`'s page that the router navigates to, each as a page
+   * of that frame. When the frame appears, the page the router already shows below `host`'s page
+   * becomes its first page.
+   */
+  attachChildFrame(host: StackEntry, outlet: StackOutletHost): void {
+    const contexts = this.contextsBelow(host);
+    if (!contexts) {
+      throw new Error(`NativeScript router: the page of entry ${host.id} is not shown, so it cannot host a frame.`);
+    }
+    host.childFrame = outlet;
+    this.childFrames.set(outlet, host);
+    if (host.children.length === 0 && pagePaths(host.state.root, host.depth + 2).length > host.depth + 1) {
+      const entry = new StackEntry(this.manager.nextEntryId(), this, host.leaf.current, host);
+      host.children.push(entry);
+      this.enqueue({ kind: 'push', entry }, outlet);
+    }
+    contexts.onChildOutletCreated(PRIMARY_OUTLET, outlet);
+    const context = contexts.getContext(PRIMARY_OUTLET);
+    if (context?.route && !outlet.isActivated) {
+      outlet.activateWith(context.route, context.injector);
+    }
+  }
+
+  /** Unbinds the outlet of a frame inside a page, when it goes away; the page keeps that frame's history. */
+  detachChildFrame(outlet: StackOutletHost): void {
+    const host = this.childFrames.get(outlet);
+    if (!host) {
+      return;
+    }
+    this.childFrames.delete(outlet);
+    if (host.childFrame === outlet) {
+      host.childFrame = null;
+    }
+    const contexts = this.contextsBelow(host);
+    if (contexts?.getContext(PRIMARY_OUTLET)?.outlet === outlet) {
+      contexts.onChildOutletDestroyed(PRIMARY_OUTLET);
+    }
+  }
+
   private presentWith(presenter: StackPresenter): void {
     this.presenter = presenter;
     for (const resume of this.unpresented.splice(0)) {
@@ -298,45 +399,54 @@ export class NavigationStack {
 
   /**
    * Undoes one step on the router's initiative. A step that stayed on the current page is undone
-   * as an ordinary navigation, as on the web. Leaving the page asks its `canDeactivate` guards,
-   * which may be asynchronous, and runs nothing for the entry that is returned to.
+   * as an ordinary navigation, as on the web. Otherwise the innermost frame that has a page to go
+   * back to loses its current page: its `canDeactivate` guards are asked, which may be asynchronous,
+   * and nothing runs for the page that is returned to.
    */
   back(): Promise<boolean> {
     if (this.disposed) {
       return Promise.resolve(false);
     }
-    const top = this.top;
-    if (top && top.steps.length > 1) {
+    const chain = this.chain;
+    const leaf = chain[chain.length - 1];
+    if (leaf && leaf.steps.length > 1) {
       this.undoRequested = true;
-      const undone = this.router.navigateByUrl(top.steps[top.steps.length - 2].url);
+      const undone = this.router.navigateByUrl(leaf.steps[leaf.steps.length - 2].url);
       this.undoRequested = false;
       return undone;
     }
     return this.backToPreviousPage();
   }
 
-  /** Removes the top entry together with every step it has taken. */
+  /** Removes the current page of the innermost frame that has a page to go back to, with every step it has taken. */
   backToPreviousPage(): Promise<boolean> {
-    if (this.disposed || this.history.length < 2) {
+    if (this.disposed) {
       return Promise.resolve(false);
     }
-    return this.leaveTop();
+    for (const entry of [...this.chain].reverse()) {
+      if (this.frameOf(entry).length > 1) {
+        return this.leaveTop(entry.frameHost);
+      }
+    }
+    return Promise.resolve(false);
   }
 
   /**
    * Asked by the presenter at the moment a native back starts (gesture begin, back press), when
-   * the platform still lets it be refused.
+   * the platform still lets it be refused. `outlet` is the frame going back; the stack's own frame
+   * when omitted.
    *
    * Only a synchronous answer counts: by the time an asynchronous guard answers, the native
    * navigation has either finished or been abandoned.
    */
-  canNativePop(): boolean {
+  canNativePop(outlet?: StackOutletHost): boolean {
     this.askedAboutNativePop = null;
-    if (this.history.length < 2) {
+    const list = outlet ? this.entriesIn(outlet) : this.history;
+    if (list.length < 2) {
       return true;
     }
-    const removed = this.history[this.history.length - 1];
-    const destination = this.history[this.history.length - 2];
+    const removed = list[list.length - 1];
+    const destination = list[list.length - 2];
     this.askedAboutNativePop = removed;
     const checks = collectDeactivationChecks(removed.snapshot, destination.snapshot, this.contexts);
     if (checks.length === 0) {
@@ -376,17 +486,22 @@ export class NavigationStack {
   }
 
   /**
-   * Reports that the native side has already removed `removed`. This cannot be refused: the
-   * entries are dropped synchronously, no guard or resolver runs, and a navigation that was in
-   * flight is aborted because the entry it started from is no longer on top.
+   * Reports that the native side has already removed `removed`, pages of one frame. This cannot be
+   * refused: the entries are dropped synchronously, no guard or resolver runs, and a navigation that
+   * was in flight is aborted because the page it started from is no longer current.
    */
   nativeRemoved(removed: readonly StackEntry[]): void {
+    const first = removed[0];
+    if (!first) {
+      return;
+    }
+    const list = this.frameOf(first);
     const gone = new Set(removed);
-    const dropped = this.history.filter((entry) => gone.has(entry)).reverse();
+    const dropped = list.filter((entry) => gone.has(entry)).reverse();
     if (dropped.length === 0) {
       return;
     }
-    const destination = this.history.filter((entry) => !gone.has(entry)).pop();
+    const destination = list.filter((entry) => !gone.has(entry)).pop();
     const asked = this.askedAboutNativePop;
     this.askedAboutNativePop = null;
 
@@ -402,7 +517,7 @@ export class NavigationStack {
     }
 
     this.interrupt();
-    this.restore(dropped, destination);
+    this.restore(first.frameHost, dropped, destination);
     if (destination) {
       this.announceReturn(nextNavigationId(this.router), destination);
     }
@@ -447,7 +562,7 @@ export class NavigationStack {
     } else if (event instanceof NavigationStart) {
       this.guarding(this.undoRequested ? 'back' : 'forward');
       this.leaving?.cancel();
-      this.inPlace = false;
+      this.plan = null;
       this.undoingStep = this.undoRequested ? event.id : null;
       const navigation = this.router.currentNavigation();
       this.incoming = navigation ? withOutletExtras(splitOutlets(navigation.initialUrl).parts, navigation.extras) : [];
@@ -461,9 +576,7 @@ export class NavigationStack {
         const keys = new Set(redirected.map((part) => part.key));
         this.incoming = [...this.incoming.filter((part) => !keys.has(part.key)), ...redirected];
       }
-      const top = this.top;
-      const extras: StackNavigationExtras | undefined = this.router.currentNavigation()?.extras;
-      this.inPlace = !!top && !extras?.clearHistory && samePage(event.state, top.snapshot);
+      this.plan = this.planFor(event.state, this.router.currentNavigation()?.extras);
     } else if (event instanceof NavigationEnd) {
       this.guarding(null);
       this.router.forgetReturn();
@@ -486,6 +599,42 @@ export class NavigationStack {
     }
   }
 
+  /**
+   * Finds the shallowest frame whose page the navigation changes. Only frames that exist count: a
+   * change below the page of a frame that shows no frame inside it stays in place. `clearHistory`
+   * never stays in place: it replaces the page of the innermost frame.
+   */
+  private planFor(target: RouterStateSnapshot, extras: StackNavigationExtras | undefined): Plan {
+    const chain = this.chain;
+    if (chain.length === 0) {
+      return { level: 0, host: null, replaced: null };
+    }
+    const current = this.stateManager.routerState.snapshot;
+    const last = chain[chain.length - 1];
+    const depth = chain.length + (last.childFrame ? 1 : 0);
+    const targetPages = pagePaths(target.root, depth);
+    const currentPages = pagePaths(current.root, depth);
+    const replace = (level: number): Plan => ({
+      level,
+      host: level === 0 ? null : chain[level - 1],
+      replaced: level === 0 ? current.root : (currentPages[level]?.[0] ?? null),
+    });
+    for (let level = 0; level < depth; level++) {
+      if (level === chain.length && !targetPages[level]) {
+        break;
+      }
+      if (!samePagePath(targetPages[level], currentPages[level])) {
+        return replace(level);
+      }
+    }
+    return extras?.clearHistory ? replace(chain.length - 1) : { level: null, host: null, replaced: null };
+  }
+
+  private mayReuse(curr: ActivatedRouteSnapshot): boolean {
+    const replaced = this.plan?.replaced;
+    return !replaced || !curr.pathFromRoot.includes(replaced);
+  }
+
   private reportEmpty(rejection: NavigationCancel): void {
     if (this.disposed || this.history.length > 0 || this.router.currentNavigation()) {
       return;
@@ -498,7 +647,6 @@ export class NavigationStack {
   }
 
   private onCommitted(navigation: CommittedNavigation): void {
-    const origin = this.top;
     const extras: StackNavigationExtras = navigation.extras;
     const step: EntryStep = {
       navigationId: navigation.id,
@@ -510,11 +658,16 @@ export class NavigationStack {
     };
     const outlets = this.incoming;
     this.incoming = [];
-    if (this.inPlace && origin) {
+    const plan = this.plan ?? { level: 0, host: null, replaced: null };
+    const chain = this.chain;
+    if (plan.level === null) {
+      const origin = chain[chain.length - 1];
       this.commit = { kind: 'step', step, origin, outlets };
       this.leave(origin, outlets);
       return;
     }
+    const list = plan.host ? plan.host.children : this.history;
+    const origin = list[list.length - 1];
     const kind = !origin
       ? 'push'
       : extras.clearHistory
@@ -522,8 +675,8 @@ export class NavigationStack {
         : extras.replaceUrl || origin.transient
           ? 'replace'
           : 'push';
-    const entry = new StackEntry(this.manager.nextEntryId(), this, step);
-    this.commit = { kind, step, origin, entry, outlets };
+    const entry = new StackEntry(this.manager.nextEntryId(), this, step, plan.host);
+    this.commit = { kind, step, origin, entry, host: plan.host, outlets };
     this.leave(entry, outlets);
   }
 
@@ -534,23 +687,43 @@ export class NavigationStack {
     }
   }
 
-  /** @internal */
+  /**
+   * The part left for `stack` with the page of `entry`, or with a page of the frames around or
+   * inside it: a part is left with the page a navigation changes, which is not necessarily the one
+   * whose template declares the stack.
+   *
+   * @internal
+   */
   take(entry: StackEntry, stack: NavigationStack): OutletPart | undefined {
-    for (const [key, part] of entry.pendingOutlets) {
-      if (part.id === stack.id || (part.name !== null && part.name === stack.name)) {
-        entry.pendingOutlets.delete(key);
-        return part;
+    const candidates = [entry];
+    for (let host = entry.frameHost; host; host = host.frameHost) {
+      candidates.push(host);
+    }
+    for (
+      let child = entry.children[entry.children.length - 1];
+      child;
+      child = child.children[child.children.length - 1]
+    ) {
+      candidates.push(child);
+    }
+    for (const candidate of candidates) {
+      for (const [key, part] of candidate.pendingOutlets) {
+        if (part.id === stack.id || (part.name !== null && part.name === stack.name)) {
+          candidate.pendingOutlets.delete(key);
+          return part;
+        }
       }
     }
     return undefined;
   }
 
   /**
-   * The stack of `entry`'s page a part of a URL names: the one with that id, else the one with that
-   * name used most recently. Parts written at the root of the root stack's URL can also name a layer.
+   * The stack shown in the current pages a part of a URL names: the one with that id, else the one
+   * with that name used most recently. Parts written at the root of the root stack's URL can also
+   * name a layer.
    */
-  private targetOf(entry: StackEntry, part: OutletPart): NavigationStack | undefined {
-    const candidates = [...entry.embedded];
+  private targetOf(pages: readonly StackEntry[], part: OutletPart): NavigationStack | undefined {
+    const candidates = pages.flatMap((entry) => entry.embedded);
     if (part.atRoot && this.manager.isRoot(this)) {
       candidates.push(...this.manager.layerStacks.filter((stack) => stack !== this && stack.name !== null));
     }
@@ -559,12 +732,12 @@ export class NavigationStack {
   }
 
   /**
-   * Navigates the stacks a navigation that stays on the current page addresses. All of them have to
-   * exist: a part naming a stack the page does not show fails the navigation, and nothing moves.
+   * Navigates the stacks a navigation that stays on the current pages addresses. All of them have to
+   * exist: a part naming a stack the pages do not show fails the navigation, and nothing moves.
    */
   private forwardNow(parts: readonly OutletPart[]): Promise<boolean> {
-    const top = this.top;
-    const targets = parts.map((part) => ({ part, stack: top ? this.targetOf(top, part) : undefined }));
+    const chain = this.chain;
+    const targets = parts.map((part) => ({ part, stack: this.targetOf(chain, part) }));
     const missing = targets.filter((target) => !target.stack).map((target) => target.part.key);
     if (missing.length > 0) {
       return Promise.reject(
@@ -578,10 +751,11 @@ export class NavigationStack {
     );
   }
 
-  /** Hands the parts left with `entry`'s page to the stacks of that page that already exist. */
+  /** Hands the parts left with `entry`'s page to the stacks of the current pages that already exist. */
   private forwardPending(entry: StackEntry): void {
+    const chain = this.chain;
     for (const [key, part] of [...entry.pendingOutlets]) {
-      const stack = this.targetOf(entry, part);
+      const stack = this.targetOf(chain, part);
       if (stack) {
         entry.pendingOutlets.delete(key);
         stack.navigateByUrl(part.url, part.extras).catch((error) => {
@@ -595,6 +769,7 @@ export class NavigationStack {
   private finish(): void {
     const commit = this.commit;
     this.commit = null;
+    this.plan = null;
     if (!commit) {
       return;
     }
@@ -608,7 +783,7 @@ export class NavigationStack {
         commit.step.extras.replaceUrl ||
         commit.origin.transient ||
         // A reload is not a step of its own: undoing it would navigate to the URL already shown.
-        this.router.serializeUrl(commit.step.url) === this.router.serializeUrl(commit.origin.url)
+        this.router.serializeUrl(commit.step.url) === this.router.serializeUrl(commit.origin.current.url)
       ) {
         steps[steps.length - 1] = commit.step;
       } else {
@@ -618,30 +793,33 @@ export class NavigationStack {
     }
 
     const entry = commit.entry;
+    const list = commit.host ? commit.host.children : this.history;
+    const frame = commit.host ? commit.host.childFrame : null;
     if (commit.kind === 'push') {
-      this.history.push(entry);
-      this.enqueue({ kind: 'push', entry });
+      list.push(entry);
+      this.enqueue({ kind: 'push', entry }, frame);
       this.forwardPending(entry);
       return;
     }
-    const removed = commit.kind === 'reset' ? [...this.history].reverse() : this.history.slice(-1);
+    const removed = commit.kind === 'reset' ? [...list].reverse() : list.slice(-1);
     for (const gone of removed) {
       this.discard(gone);
     }
-    this.history.length -= removed.length;
-    this.history.push(entry);
-    this.enqueue({ kind: commit.kind, entry, removed });
+    list.length -= removed.length;
+    list.push(entry);
+    this.enqueue({ kind: commit.kind, entry, removed }, frame);
     this.forwardPending(entry);
   }
 
   /**
    * Activation failed after the router had taken on the new state. The stock state manager has
    * already gone back to the previous state; whatever the failed page got to create is destroyed
-   * and the origin is shown again.
+   * and the page it was to replace is shown again.
    */
   private undoCommit(): void {
     const commit = this.commit;
     this.commit = null;
+    this.plan = null;
     this.incoming = [];
     if (commit?.kind === 'step') {
       for (const part of commit.outlets) {
@@ -649,6 +827,16 @@ export class NavigationStack {
       }
     }
     if (!commit || commit.kind === 'step') {
+      return;
+    }
+    if (commit.host) {
+      const page = pagePaths(commit.step.state.root, commit.entry.depth + 1)[commit.entry.depth]?.[0];
+      const parent = page && this.parentContextsOf(page);
+      if (page && parent) {
+        this.deactivate(page, parent);
+      }
+      this.discard(commit.entry);
+      this.show(commit.origin ?? commit.host);
       return;
     }
     for (const route of commit.step.state.root.children) {
@@ -663,15 +851,26 @@ export class NavigationStack {
     this.commit?.origin?.detached.push({ snapshot, handle });
   }
 
-  private async leaveTop(): Promise<boolean> {
+  /** The entries of the frame `entry` is a page of. */
+  private frameOf(entry: StackEntry): StackEntry[] {
+    return entry.frameHost ? entry.frameHost.children : this.history;
+  }
+
+  /** The presenter of the frame whose host is `host`: a frame inside a page, or the stack's own. */
+  private presenterOf(host: StackEntry | null): StackPresenter | null {
+    return host ? host.childFrame : this.presenter;
+  }
+
+  private async leaveTop(host: StackEntry | null): Promise<boolean> {
     this.interrupt();
-    const removed = this.history[this.history.length - 1];
-    const destination = this.history[this.history.length - 2];
+    const list = host ? host.children : this.history;
+    const removed = list[list.length - 1];
+    const destination = list[list.length - 2];
     const leaving = (this.leaving = new Leaving());
     const id = nextNavigationId(this.router);
     const url = this.router.serializeUrl(destination.url);
     this.router.emitStackEvent(
-      new NavigationStart(id, url, 'popstate', { navigationId: destination.current.navigationId }),
+      new NavigationStart(id, url, 'popstate', { navigationId: destination.leaf.current.navigationId }),
     );
 
     const checks = collectDeactivationChecks(removed.snapshot, destination.snapshot, this.contexts);
@@ -707,8 +906,8 @@ export class NavigationStack {
       return result === false ? false : this.redirect(result);
     }
 
-    this.restore([removed], destination);
-    this.enqueue({ kind: 'pop', removed: [removed], to: destination });
+    this.restore(host, [removed], destination);
+    this.enqueue({ kind: 'pop', removed: [removed], to: destination }, host ? host.childFrame : null);
     this.router.recordReturn(id, destination.url);
     this.router.emitStackEvent(new NavigationEnd(id, url, url));
     return true;
@@ -727,7 +926,7 @@ export class NavigationStack {
   private announceReturn(id: number, destination: StackEntry): void {
     const url = this.router.serializeUrl(destination.url);
     this.router.emitStackEvent(
-      new NavigationStart(id, url, 'popstate', { navigationId: destination.current.navigationId }),
+      new NavigationStart(id, url, 'popstate', { navigationId: destination.leaf.current.navigationId }),
     );
     this.router.recordReturn(id, destination.url);
     this.router.emitStackEvent(new NavigationEnd(id, url, url));
@@ -741,28 +940,39 @@ export class NavigationStack {
   }
 
   /**
-   * Makes `destination` the top entry again without navigating: destroys what `removed` (top first)
-   * was showing, re-attaches what was detached from `destination`, and points the router's state back at it.
+   * Makes `destination` the current page of its frame again without navigating: destroys what
+   * `removed` (top first) was showing, re-attaches what was detached from `destination`, and points
+   * the router's state back at it. `host` names the frame: `null` for the stack's own.
    */
-  private restore(removed: readonly StackEntry[], destination: StackEntry | undefined): void {
-    const [live, ...covered] = removed;
-    if (live === this.top) {
-      for (const route of live.state.root.children) {
-        this.deactivate(route, this.contexts);
+  private restore(host: StackEntry | null, removed: readonly StackEntry[], destination: StackEntry | undefined): void {
+    const list = host ? host.children : this.history;
+    const [live] = removed;
+    if (live === list[list.length - 1]) {
+      if (host) {
+        const page = pagePaths(this.stateManager.routerState.root, live.depth + 1)[live.depth]?.[0];
+        const parent = page && this.parentContextsOf(page);
+        if (page && parent) {
+          this.deactivate(page, parent);
+        }
+      } else {
+        for (const route of live.state.root.children) {
+          this.deactivate(route, this.contexts);
+        }
       }
     }
     for (const entry of removed) {
       this.discard(entry);
     }
     const gone = new Set(removed);
-    const remaining = this.history.filter((entry) => !gone.has(entry));
-    this.history.length = 0;
-    this.history.push(...remaining);
+    const remaining = list.filter((entry) => !gone.has(entry));
+    list.length = 0;
+    list.push(...remaining);
 
     if (destination) {
-      this.stateManager.routerState = destination.state;
-      this.stateManager.currentUrlTree = destination.url;
-      this.stateManager.rawUrlTree = destination.current.rawUrl;
+      const leaf = destination.leaf.current;
+      this.stateManager.routerState = leaf.state;
+      this.stateManager.currentUrlTree = leaf.url;
+      this.stateManager.rawUrlTree = leaf.rawUrl;
       this.show(destination);
     }
   }
@@ -785,15 +995,17 @@ export class NavigationStack {
   }
 
   /**
-   * Puts `entry`'s page back in the outlets: what was detached from it is re-attached, and whatever
+   * Puts the router's current state back in the outlets, `entry` being the page it shows in the frame
+   * that changed: what was detached from it is re-attached, and whatever
    * it has no live component for (it was covered before an outlet existed, or its components were
    * destroyed by a navigation that then failed) is created again.
    */
   private show(entry: StackEntry): void {
     this.restoring = entry;
+    linkRouterState(this.stateManager.routerState);
     try {
       this.reattach(entry);
-      for (const route of entry.state.root.children) {
+      for (const route of this.stateManager.routerState.root.children) {
         this.activate(route, this.contexts);
       }
     } finally {
@@ -820,13 +1032,17 @@ export class NavigationStack {
 
   /** Mirrors what the stock activation code does when a reuse strategy hands a stored subtree back. */
   private reattach(entry: StackEntry): void {
-    for (const { snapshot, handle } of entry.detached.splice(0)) {
+    // The stock code stores a subtree's descendants before the subtree itself; they are re-attached
+    // into the outlet contexts their ancestors bring back, so outermost first.
+    const stored = entry.detached
+      .splice(0)
+      .sort((a, b) => a.snapshot.pathFromRoot.length - b.snapshot.pathFromRoot.length);
+    for (const { snapshot, handle } of stored) {
       const subtree = readDetachedSubtree(handle);
-      let parent = this.contexts;
-      for (const ancestor of snapshot.pathFromRoot.slice(0, -1)) {
-        if (ancestor.component) {
-          parent = parent.getOrCreateContext(ancestor.outlet).children;
-        }
+      const parent = this.parentContextsOf(snapshot, true);
+      if (!parent) {
+        destroyDetachedRouteHandle(handle);
+        continue;
       }
       const context = parent.getOrCreateContext(snapshot.outlet);
       context.children.onOutletReAttached(subtree.contexts);
@@ -838,8 +1054,68 @@ export class NavigationStack {
     }
   }
 
-  /** Lets go of everything an entry that has left the stack still holds: stacks embedded in its page, and components kept alive for it. */
+  /**
+   * The outlet contexts `route` is activated in: those of its closest ancestor that renders a
+   * component, or the stack's own. With `create`, missing contexts are created on the way.
+   */
+  private parentContextsOf(
+    route: { pathFromRoot: ReadonlyArray<{ component: unknown; outlet: string }> },
+    create = false,
+  ): ChildrenOutletContexts | null {
+    let parent: ChildrenOutletContexts = this.contexts;
+    for (const ancestor of route.pathFromRoot.slice(0, -1)) {
+      if (ancestor.component) {
+        const context = create ? parent.getOrCreateContext(ancestor.outlet) : parent.getContext(ancestor.outlet);
+        if (!context) {
+          return null;
+        }
+        parent = context.children;
+      }
+    }
+    return parent;
+  }
+
+  /** The outlet contexts below the page of `entry`, where the outlet of a frame inside it registers. */
+  private contextsBelow(entry: StackEntry): ChildrenOutletContexts | null {
+    const page = pagePaths(this.contextState(entry).root, entry.depth + 1)[entry.depth];
+    const route = page?.[page.length - 1];
+    if (!route) {
+      return null;
+    }
+    const parent = this.parentContextsOf(route);
+    return parent?.getContext(route.outlet)?.children ?? null;
+  }
+
+  /** The live router state `entry`'s page is shown with: the one being committed or the current one. */
+  private contextState(entry: StackEntry) {
+    const commit = this.commit;
+    if (commit && commit.kind !== 'step' && (commit.entry === entry || this.isAncestor(commit.entry, entry))) {
+      return commit.step.state;
+    }
+    return this.stateManager.routerState;
+  }
+
+  private isAncestor(descendant: StackEntry, entry: StackEntry): boolean {
+    for (let host = descendant.frameHost; host; host = host.frameHost) {
+      if (host === entry) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Lets go of everything an entry that has left the stack still holds: the pages of the frame
+   * inside it, stacks embedded in its page, and components kept alive for it.
+   */
   private discard(entry: StackEntry): void {
+    for (const child of entry.children.splice(0)) {
+      this.discard(child);
+    }
+    if (entry.childFrame) {
+      this.childFrames.delete(entry.childFrame);
+      entry.childFrame = null;
+    }
     for (const stack of entry.embedded.splice(0)) {
       this.manager.destroyStack(stack);
     }
@@ -849,15 +1125,20 @@ export class NavigationStack {
     }
   }
 
-  private enqueue(operation: NativeOperation): void {
+  /** Queues `operation` for the frame `presenter` shows; the stack's own frame when it is `null`. */
+  private enqueue(operation: NativeOperation, presenter: StackPresenter | null = null): void {
+    const target = presenter;
     this.operations = this.operations
-      .then(() =>
-        this.presenter
+      .then(() => {
+        if (target) {
+          return target.perform(operation);
+        }
+        return this.presenter
           ? this.presenter.perform(operation)
-          : new Promise<StackPresenter>((resolve) => this.unpresented.push(resolve)).then((presenter) =>
-              presenter.perform(operation),
-            ),
-      )
+          : new Promise<StackPresenter>((resolve) => this.unpresented.push(resolve)).then((resolved) =>
+              resolved.perform(operation),
+            );
+      })
       .catch((error) => {
         console.error(`NativeScript router: presenting a '${operation.kind}' on stack '${this.id}' failed.`, error);
       });

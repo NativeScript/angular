@@ -69,7 +69,7 @@ export class FakeHost implements StackOutletHost {
     if (failure === 'before-create') {
       throw new Error('activation failed');
     }
-    const entry = this.stack.activating;
+    const entry = this.stack.activatingIn(this);
     if (!entry) {
       throw new Error('The stack did not say which entry is being activated');
     }
@@ -146,7 +146,7 @@ export class FakeHost implements StackOutletHost {
 
   /** A back gesture or back press on a platform that lets it be refused when it starts. */
   userBack(): boolean {
-    if (!this.stack.canNativePop()) {
+    if (!this.stack.canNativePop(this)) {
       return false;
     }
     this.forcedBack();

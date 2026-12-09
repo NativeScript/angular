@@ -2,6 +2,7 @@ import { EnvironmentInjector, runInInjectionContext } from '@angular/core';
 import {
   ActivatedRouteSnapshot,
   ChildrenOutletContexts,
+  Route,
   GuardResult,
   OutletContext,
   PRIMARY_OUTLET,
@@ -25,7 +26,11 @@ function shallowEqual(a: Record<string, unknown>, b: Record<string, unknown>): b
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }
 
-function sameParamsAndUrl(a: ActivatedRouteSnapshot, b: ActivatedRouteSnapshot): boolean {
+/** Whether two routes match the same URL with the same parameters. */
+export function sameParamsAndUrl(
+  a: Pick<ActivatedRouteSnapshot, 'params' | 'url'>,
+  b: Pick<ActivatedRouteSnapshot, 'params' | 'url'>,
+): boolean {
   return (
     shallowEqual(a.params, b.params) &&
     a.url.length === b.url.length &&
@@ -36,36 +41,57 @@ function sameParamsAndUrl(a: ActivatedRouteSnapshot, b: ActivatedRouteSnapshot):
   );
 }
 
-/**
- * The routes from the root down to the one a page shows: component-less routes on the way, then the
- * first route that renders a component.
- */
-export function pagePath(state: RouterStateSnapshot): ActivatedRouteSnapshot[] {
-  const path: ActivatedRouteSnapshot[] = [];
-  let route: ActivatedRouteSnapshot | undefined = state.root;
-  while (route) {
-    route = route.children.find((child) => child.outlet === PRIMARY_OUTLET);
-    if (!route) {
-      break;
-    }
-    path.push(route);
-    if (route.component || route.routeConfig?.loadComponent) {
-      break;
-    }
-  }
-  return path;
+/** A route of a router state, as a snapshot or as a live `ActivatedRoute`. */
+export interface RouteNode<T> {
+  readonly children: T[];
+  readonly outlet: string;
+  readonly component: unknown;
+  readonly routeConfig: Route | null;
 }
 
-/** Whether two states show the same page, so that going from one to the other changes it in place. */
-export function samePage(a: RouterStateSnapshot, b: RouterStateSnapshot): boolean {
-  const left = pagePath(a);
-  const right = pagePath(b);
+/**
+ * The pages of a router state, frame by frame: for each, the routes from the previous page (or the
+ * root) down to the first primary route that renders a component, component-less routes included.
+ * The first is the page of the stack's own frame; the next one is the page shown in a frame inside
+ * it, and so on. At most `count` are returned; fewer when the state ends sooner.
+ */
+export function pagePaths<T extends RouteNode<T>>(root: T, count: number): T[][] {
+  const paths: T[][] = [];
+  let from: T = root;
+  while (paths.length < count) {
+    const path: T[] = [];
+    let route: T | undefined = from;
+    for (;;) {
+      route = route.children.find((child) => child.outlet === PRIMARY_OUTLET);
+      if (!route) {
+        break;
+      }
+      path.push(route);
+      if (route.component || route.routeConfig?.loadComponent) {
+        break;
+      }
+    }
+    const page = path[path.length - 1];
+    if (!page || !(page.component || page.routeConfig?.loadComponent)) {
+      break;
+    }
+    paths.push(path);
+    from = page;
+  }
+  return paths;
+}
+
+/** Whether two page paths show the same page: same routes, matching the same URL with the same parameters. */
+export function samePagePath(
+  a: readonly ActivatedRouteSnapshot[] | undefined,
+  b: readonly ActivatedRouteSnapshot[] | undefined,
+): boolean {
   return (
-    left.length > 0 &&
-    left.length === right.length &&
-    left.every(
-      (route, index) => route.routeConfig === right[index].routeConfig && sameParamsAndUrl(route, right[index]),
-    )
+    !!a &&
+    !!b &&
+    a.length > 0 &&
+    a.length === b.length &&
+    a.every((route, index) => route.routeConfig === b[index].routeConfig && sameParamsAndUrl(route, b[index]))
   );
 }
 
