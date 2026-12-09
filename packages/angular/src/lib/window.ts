@@ -1,55 +1,15 @@
 import { Directive, ElementRef, inject, InjectionToken } from '@angular/core';
 import { Application, View } from '@nativescript/core';
-
-/**
- * The part of `@nativescript/core`'s `NativeWindow` (core 9.1+) this package relies on.
- *
- * Declared structurally so the package keeps building and running against cores that
- * predate NativeWindow. A core `NativeWindow` is assignable to it.
- */
-export interface NativeScriptWindow {
-  readonly id: string;
-  readonly isPrimary: boolean;
-  readonly state?: 'attached' | 'detached' | 'closed';
-  readonly rootView: View | null | undefined;
-  setContent(content: View): void;
-  close(): void;
-}
-
-/**
- * Describes a window asking for content. Mirrors core's `WindowContentRequest`.
- */
-export interface NativeScriptWindowRequest {
-  window: NativeScriptWindow;
-  isPrimary: boolean;
-  /** NSUserActivity.userInfo on iOS, intent extras on Android. */
-  data?: Record<string, any>;
-  ios?: unknown;
-  android?: unknown;
-}
-
-type WindowContentResolver = (request: NativeScriptWindowRequest) => View | string | null | undefined;
-
-/** @internal */
-export interface WindowCapableApplication {
-  readonly primaryWindow: NativeScriptWindow | undefined;
-  readonly activeWindow: NativeScriptWindow | undefined;
-  readonly windowCloseEvent: string;
-  getWindows(): NativeScriptWindow[];
-  setWindowContentResolver(resolver: WindowContentResolver | null): void;
-  getWindowContentResolver(): WindowContentResolver | null;
-  /** Present on cores where `exit` re-arms the legacy `launch` event for the next first window. */
-  notifyExit?: unknown;
-}
+import type { NativeWindow } from '@nativescript/core';
 
 /**
  * @internal
  * The window API of `@nativescript/core`, or `null` on cores without NativeWindow.
  */
-export function getWindowApi(): WindowCapableApplication | null {
-  const app = Application as unknown as Partial<WindowCapableApplication>;
-  if (typeof app.setWindowContentResolver === 'function' && typeof app.getWindows === 'function') {
-    return app as WindowCapableApplication;
+export function getWindowApi(): typeof Application | null {
+  // Typed against core 9.1+, but the app may run an older core without NativeWindow.
+  if (typeof Application.setWindowContentResolver === 'function' && typeof Application.getWindows === 'function') {
+    return Application;
   }
   return null;
 }
@@ -63,24 +23,24 @@ export function getWindowApi(): WindowCapableApplication | null {
  * Anywhere else, root services included, it resolves to `null`; use
  * `Application.primaryWindow` / `Application.activeWindow` there.
  */
-export const NATIVE_WINDOW = new InjectionToken<NativeScriptWindow | null>('NativeScriptNativeWindow', {
+export const NATIVE_WINDOW = new InjectionToken<NativeWindow | null>('NativeScriptNativeWindow', {
   providedIn: 'root',
   factory: () => null,
 });
 
 // The host handed to a window's bootstrap is only put in the window after the bootstrap
 // returns, so `getNativeWindow()` cannot answer while the tree is being created.
-const hostWindows = new WeakMap<View, NativeScriptWindow>();
+const hostWindows = new WeakMap<View, NativeWindow>();
 
 /** @internal */
-export function bindHostToWindow(host: View, window: NativeScriptWindow) {
+export function bindHostToWindow(host: View, window: NativeWindow) {
   hostWindows.set(host, window);
 }
 
 /**
  * The window a view is shown in, or `null` when it is in none (or the core has no NativeWindow).
  */
-export function getWindowOfView(view: View | null | undefined): NativeScriptWindow | null {
+export function getWindowOfView(view: View | null | undefined): NativeWindow | null {
   if (!view) {
     return null;
   }
@@ -88,7 +48,7 @@ export function getWindowOfView(view: View | null | undefined): NativeScriptWind
   if (bound) {
     return bound;
   }
-  const fromCore = (view as View & { getNativeWindow?: () => NativeScriptWindow | undefined }).getNativeWindow?.();
+  const fromCore = view.getNativeWindow?.();
   return fromCore ?? null;
 }
 
@@ -117,6 +77,6 @@ export class NativeWindowHost {
  * window's, then the application root view.
  * @internal
  */
-export function getDefaultRootView(window?: NativeScriptWindow | null): View | undefined {
+export function getDefaultRootView(window?: NativeWindow | null): View | undefined {
   return window?.rootView ?? getWindowApi()?.activeWindow?.rootView ?? Application.getRootView();
 }

@@ -8,13 +8,8 @@ import { NgModuleReason, NsNgApplicationInfo, NsNgWindowInfo, nsngRegistry } fro
 import { BootstrapContext, platformNativeScript } from './platform-nativescript';
 import { APP_ROOT_VIEW, NATIVESCRIPT_ROOT_MODULE_ID } from './tokens';
 import { NativeScriptDebug } from './trace';
-import {
-  bindHostToWindow,
-  getWindowApi,
-  NativeScriptWindow,
-  NativeScriptWindowRequest,
-  NativeWindowHost,
-} from './window';
+import type { NativeWindow, WindowContentRequest } from '@nativescript/core';
+import { bindHostToWindow, getWindowApi, NativeWindowHost } from './window';
 
 /**
  * What `runNativeScriptAngularApp`'s `window` callback receives for each window that needs content.
@@ -27,7 +22,7 @@ export interface NativeScriptWindowContext extends BootstrapContext {
   /** The application created by the `application` option, if one is configured. */
   readonly appRef: ApplicationRef | undefined;
   /** The window asking for content. `null` on cores without NativeWindow, where the app has one window. */
-  readonly window: NativeScriptWindow | null;
+  readonly window: NativeWindow | null;
   /** The view to bootstrap the window's root component into. */
   readonly host: AppHostView;
   /** Directives to apply to the root component's host. Pass them through unchanged. */
@@ -36,7 +31,7 @@ export interface NativeScriptWindowContext extends BootstrapContext {
   /** Data the window was opened with: NSUserActivity.userInfo on iOS, intent extras on Android. */
   readonly data: Record<string, any> | undefined;
   /** The raw content request from core, when there is one. */
-  readonly request: NativeScriptWindowRequest | undefined;
+  readonly request: WindowContentRequest | undefined;
   readonly reason: NgModuleReason;
 }
 
@@ -73,7 +68,7 @@ export interface WindowAppRunOptions {
 
 interface WindowEntry {
   readonly key: string;
-  readonly window: NativeScriptWindow | null;
+  readonly window: NativeWindow | null;
   readonly componentRef: ComponentRef<unknown> | null;
   readonly ref: ApplicationRef | NgModuleRef<unknown> | null;
   /** Whether `ref` is an application of this window alone. */
@@ -84,7 +79,7 @@ interface WindowEntry {
 /** Key of the single window on cores without NativeWindow. */
 const LEGACY_WINDOW_KEY = '';
 
-function windowKey(window: NativeScriptWindow | null) {
+function windowKey(window: NativeWindow | null) {
   return window?.id ?? LEGACY_WINDOW_KEY;
 }
 
@@ -127,7 +122,7 @@ export function runWindowsApp(options: WindowAppRunOptions) {
   // The first window keeps going through `launch`: a resolver that answers for it would stop
   // `launch` from firing, and other code may still listen to it.
   let launchPending = !Application.hasLaunched();
-  let launchRequest: NativeScriptWindowRequest | undefined;
+  let launchRequest: WindowContentRequest | undefined;
 
   const track = <P extends Promise<unknown>>(promise: P): P => {
     inFlight.add(promise);
@@ -217,10 +212,7 @@ export function runWindowsApp(options: WindowAppRunOptions) {
     }
   };
 
-  const createEntry = (
-    window: NativeScriptWindow | null,
-    result: NonNullable<NativeScriptWindowBootstrap>,
-  ): WindowEntry => {
+  const createEntry = (window: NativeWindow | null, result: NonNullable<NativeScriptWindowBootstrap>): WindowEntry => {
     const key = windowKey(window);
     let entry: WindowEntry;
     if (result instanceof ApplicationRef || result instanceof NgModuleRef) {
@@ -258,7 +250,7 @@ export function runWindowsApp(options: WindowAppRunOptions) {
     return entry.ref ? hostRoot(entry.ref.injector.get(APP_ROOT_VIEW, null)) : null;
   };
 
-  const install = (window: NativeScriptWindow | null, content: View) => {
+  const install = (window: NativeWindow | null, content: View) => {
     if (window) {
       if (window.state === 'closed') {
         return;
@@ -277,8 +269,8 @@ export function runWindowsApp(options: WindowAppRunOptions) {
    * later, `undefined` when the window is not handled here.
    */
   const attach = (
-    window: NativeScriptWindow | null,
-    request: NativeScriptWindowRequest | undefined,
+    window: NativeWindow | null,
+    request: WindowContentRequest | undefined,
     reason: NgModuleReason,
   ): View | null | undefined => {
     destroyEntry(entries.get(windowKey(window)), reason);
@@ -364,7 +356,7 @@ export function runWindowsApp(options: WindowAppRunOptions) {
     return launchView ?? null;
   };
 
-  const resolver = (request: NativeScriptWindowRequest) => {
+  const resolver = (request: WindowContentRequest) => {
     if (launchPending) {
       launchPending = false;
       launchRequest = request;
@@ -412,12 +404,12 @@ export function runWindowsApp(options: WindowAppRunOptions) {
   const onExit = () => {
     disposeModules('appexit');
     // Cores that re-arm `launch` on exit offer it to the next first window again.
-    if (windowApi?.notifyExit) {
+    if (windowApi && 'notifyExit' in windowApi) {
       launchPending = true;
     }
   };
 
-  const onWindowClose = (args: { window: NativeScriptWindow }) => {
+  const onWindowClose = (args: { window: NativeWindow }) => {
     nsngRegistry.windowRequests.delete(args.window.id);
     const entry = entries.get(windowKey(args.window));
     if (entry) {
@@ -428,7 +420,7 @@ export function runWindowsApp(options: WindowAppRunOptions) {
 
   const bootstrap = (reason: NgModuleReason) => {
     ensureShared(reason);
-    const windows: (NativeScriptWindow | null)[] = windowApi
+    const windows: (NativeWindow | null)[] = windowApi
       ? windowApi.getWindows().filter((w) => w.state !== 'closed')
       : Application.hasLaunched()
         ? [null]

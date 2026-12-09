@@ -5,7 +5,8 @@ import {
   ɵresetCompiledComponents as resetCompiledComponents,
 } from '@angular/core';
 import { Application } from '@nativescript/core';
-import { getWindowApi, NativeScriptWindow, NativeScriptWindowRequest } from './window';
+import type { NativeWindow, WindowContentRequest } from '@nativescript/core';
+import { getWindowApi } from './window';
 
 export type NgModuleReason = 'hotreload' | 'applaunch' | 'appexit' | 'windowclose';
 
@@ -19,7 +20,7 @@ export interface NsNgApplicationInfo {
 /** A window this package rendered into, as reported by `nsng`. */
 export interface NsNgWindowInfo {
   /** `null` on cores without NativeWindow. */
-  readonly window: NativeScriptWindow | null;
+  readonly window: NativeWindow | null;
   readonly componentRef: ComponentRef<unknown> | null;
   /** The application the window's content belongs to. */
   readonly ref: ApplicationRef | NgModuleRef<unknown> | null;
@@ -32,10 +33,10 @@ export interface NsNgEvents {
   bootstrapped: {
     reason: NgModuleReason;
     ref: ApplicationRef | NgModuleRef<unknown> | ComponentRef<unknown>;
-    window: NativeScriptWindow | null;
+    window: NativeWindow | null;
   };
   /** Raised when a main app or a window failed to bootstrap. */
-  bootstrapFailed: { reason: NgModuleReason; error: unknown; window: NativeScriptWindow | null };
+  bootstrapFailed: { reason: NgModuleReason; error: unknown; window: NativeWindow | null };
   /** Raised when a window's content was created. */
   windowAttached: NsNgWindowInfo;
   /** Raised when a window's content was destroyed because the window closed. */
@@ -126,7 +127,7 @@ class NsNgRegistry {
   private nextRun: Deferred<void> | null = null;
   private listeners = new Map<string, Set<Listener>>();
   /** The content request of each open window, kept across runs to rebuild it on reboot. */
-  readonly windowRequests = new Map<string, NativeScriptWindowRequest>();
+  readonly windowRequests = new Map<string, WindowContentRequest>();
 
   register(run: NsNgRun): { hot: boolean } {
     let hot = this.hotRerunPending;

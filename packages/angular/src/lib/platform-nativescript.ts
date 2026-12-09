@@ -27,7 +27,8 @@ import {
   WRAP_CD_IN_TRANSACTION,
 } from './tokens';
 import { bootstrapComponent } from './bootstrap-component';
-import { NATIVE_WINDOW, NativeScriptWindow } from './window';
+import type { NativeWindow } from '@nativescript/core';
+import { NATIVE_WINDOW } from './window';
 import { AppLaunchView } from './application';
 import { NATIVESCRIPT_MODULE_PROVIDERS, NATIVESCRIPT_MODULE_STATIC_PROVIDERS } from './nativescript';
 
@@ -182,7 +183,7 @@ export interface BootstrapContext {
    * The window the application renders in. Set on the context `runNativeScriptAngularApp`
    * hands to its `window` callback; provided to the application as `NATIVE_WINDOW`.
    */
-  window?: NativeScriptWindow | null;
+  window?: NativeWindow | null;
   /** The view the root component is bootstrapped into. Becomes the application's `APP_ROOT_VIEW`. */
   host?: View;
   /** Directives applied to the root component's host. */
