@@ -2,6 +2,7 @@ import {
   inject,
   Injectable,
   Injector,
+  OnDestroy,
   Renderer2,
   RendererFactory2,
   RendererStyleFlags2,
@@ -16,6 +17,7 @@ import {
   getViewById,
   Observable,
   profile,
+  removeTaggedAdditionalCSS,
   View,
 } from '@nativescript/core';
 import { isKnownView } from './element-registry';
@@ -114,7 +116,12 @@ function modifiesDom() {
   };
 }
 
-export class NativeScriptRendererFactory implements RendererFactory2 {
+/** CSS tag of one component's styles, so they can be removed without the rest of the app's. */
+function componentStyleTag(rootModuleId: string | number, componentId: string): string {
+  return `${rootModuleId}:${componentId.replace(ATTR_SANITIZER, '_')}`;
+}
+
+export class NativeScriptRendererFactory implements RendererFactory2, OnDestroy {
   private componentRenderers = new Map<string, Renderer2>();
   private defaultRenderer: Renderer2;
   // backwards compatibility with RadListView
@@ -165,7 +172,8 @@ export class NativeScriptRendererFactory implements RendererFactory2 {
     }
 
     if (type.encapsulation === ViewEncapsulation.None) {
-      type.styles.map((s) => stripCssVarNamespace(s.toString())).forEach((v) => addStyleToCss(v, this.rootModuleID));
+      const styleTag = componentStyleTag(this.rootModuleID, type.id);
+      type.styles.map((s) => stripCssVarNamespace(s.toString())).forEach((v) => addStyleToCss(v, styleTag));
       renderer = this.defaultRenderer;
     } else {
       runInInjectionContext(this.injector, () => {
@@ -176,6 +184,24 @@ export class NativeScriptRendererFactory implements RendererFactory2 {
 
     this.componentRenderers.set(type.id, renderer);
     return renderer;
+  }
+
+  /**
+   * Called by Angular's HMR (`ɵɵreplaceMetadata`) before it recreates a component
+   * with new metadata. Dropping the cached renderer and the component's styles
+   * makes the next `createRenderer` apply the replacement styles.
+   */
+  componentReplaced(componentId: string): void {
+    if (this.componentRenderers.delete(componentId)) {
+      removeTaggedAdditionalCSS(componentStyleTag(this.rootModuleID, componentId));
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.componentRenderers.forEach((_, componentId) =>
+      removeTaggedAdditionalCSS(componentStyleTag(this.rootModuleID, componentId)),
+    );
+    this.componentRenderers.clear();
   }
   begin() {
     if (__APPLE__ && this.wrapCdInTransaction) {
@@ -503,6 +529,7 @@ export class EmulatedRenderer extends NativeScriptRenderer {
   private contentAttr: string;
   private hostAttr: string;
   private rootModuleId = inject(NATIVESCRIPT_ROOT_MODULE_ID);
+  private styleTag: string;
 
   constructor(component: RendererType2, rootView: View) {
     super(rootView);
@@ -510,6 +537,7 @@ export class EmulatedRenderer extends NativeScriptRenderer {
     const componentId = component.id.replace(ATTR_SANITIZER, '_');
     this.contentAttr = replaceNgAttribute(CONTENT_ATTR, componentId);
     this.hostAttr = replaceNgAttribute(HOST_ATTR, componentId);
+    this.styleTag = componentStyleTag(this.rootModuleId, component.id);
     this.addStyles(component.styles, componentId);
   }
 
@@ -538,6 +566,6 @@ export class EmulatedRenderer extends NativeScriptRenderer {
     styles
       .map((s) => s.toString())
       .map((s) => stripCssVarNamespace(replaceNgAttribute(s, componentId)))
-      .forEach((s) => addScopedStyleToCss(s, this.rootModuleId));
+      .forEach((s) => addScopedStyleToCss(s, this.styleTag));
   }
 }
