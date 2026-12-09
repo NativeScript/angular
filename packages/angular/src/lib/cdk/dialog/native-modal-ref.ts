@@ -1,10 +1,19 @@
-import { ApplicationRef, ComponentRef, createComponent, EmbeddedViewRef, Injector, Optional, ViewContainerRef } from '@angular/core';
-import { Application, ContentView, Frame, View } from '@nativescript/core';
+import {
+  ApplicationRef,
+  ComponentRef,
+  createComponent,
+  EmbeddedViewRef,
+  Injector,
+  Optional,
+  ViewContainerRef,
+} from '@angular/core';
+import { ContentView, Frame, View } from '@nativescript/core';
 import { Subject } from 'rxjs';
 import { AppHostAsyncView, AppHostView } from '../../app-host-view';
 import { NSLocationStrategy } from '../../legacy/router/ns-location-strategy';
 import { didModalOpen, once } from '../../utils/general';
 import { NgViewRef } from '../../view-refs';
+import { getDefaultRootView, NATIVE_WINDOW } from '../../window';
 import { DetachedLoader } from '../detached-loader';
 import { ComponentPortal, TemplatePortal } from '../portal/common';
 import { NativeScriptDomPortalOutlet } from '../portal/nsdom-portal-outlet';
@@ -28,13 +37,14 @@ export class NativeModalRef {
     private _injector: Injector,
     @Optional() private location?: NSLocationStrategy,
   ) {
+    const windowRoot = getDefaultRootView(this._injector.get(NATIVE_WINDOW, null));
     const nativeElement =
       this._config.renderIn === 'root'
-        ? Application.getRootView()
+        ? windowRoot
         : this._config.renderIn === 'viewContainerRef'
           ? this._config.viewContainerRef?.element.nativeElement
           : this._config.renderIn;
-    let parentView = nativeElement || Application.getRootView();
+    let parentView = nativeElement || windowRoot;
 
     if ((parentView instanceof AppHostView || parentView instanceof AppHostAsyncView) && parentView.ngAppRoot) {
       parentView = parentView.ngAppRoot;
@@ -143,7 +153,9 @@ export class NativeModalRef {
     // Core tears the view down right after this callback returns, so the listener has to be
     // attached synchronously, before any await.
     const modalView = this.modalViewRef?.firstNativeLikeView;
-    const whenUnloaded = modalView?.isLoaded ? new Promise<void>((resolve) => modalView.once(View.unloadedEvent, () => resolve())) : Promise.resolve();
+    const whenUnloaded = modalView?.isLoaded
+      ? new Promise<void>((resolve) => modalView.once(View.unloadedEvent, () => resolve()))
+      : Promise.resolve();
 
     await this.location?._closeModalNavigation();
     this.onDismiss.next();
@@ -163,7 +175,9 @@ export class NativeModalRef {
     this.location?._closeModalNavigation();
     this.portalOutlet?.dispose();
     this.detachedLoaderRef?.destroy();
-    throw new Error('Failed to open dialog: the modal view could not be presented. This usually happens when another modal is already being presented.');
+    throw new Error(
+      'Failed to open dialog: the modal view could not be presented. This usually happens when another modal is already being presented.',
+    );
   }
 
   dispose() {
