@@ -70,7 +70,7 @@ jobs:
       - name: Install NativeScript CLI
         run: npm install -g nativescript@${{ env.NS_CLI_VERSION }}
       - name: Test on iOS Simulator
-        run: npx nx test ${{ env.TEST_PROJECT }} ios --flags="--justlaunch"
+        run: npx nx test ${{ env.TEST_PROJECT }} ios --flags="--justlaunch --log=trace"
 
   test-android:
     name: Test (Android)
