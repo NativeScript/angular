@@ -153,8 +153,9 @@ export class NavigationManager {
   get active(): NavigationStack | undefined {
     let stack = this.top?.current;
     for (;;) {
-      const top = stack?.top;
-      const next = top ? (top.selected ?? top.embedded[0]) : undefined;
+      // The innermost current page that shows stacks of its own decides, as the deepest one is what the user is in.
+      const page = stack ? [...stack.chain].reverse().find((entry) => entry.embedded.length > 0) : undefined;
+      const next = page ? (page.selected ?? page.embedded[0]) : undefined;
       if (!next) {
         return stack;
       }
@@ -385,7 +386,7 @@ export class NavigationManager {
     for (const stack of this.registered.keys()) {
       if (
         stack.router.routerState.root === root ||
-        stack.entries.some((entry) => entry.steps.some((step) => step.state.root === root))
+        stack.allEntries.some((entry) => entry.steps.some((step) => step.state.root === root))
       ) {
         return stack;
       }

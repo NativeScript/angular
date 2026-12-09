@@ -303,4 +303,37 @@ describe('frames inside pages', () => {
     expect(urls(tabs.entries)).toEqual(['/y', '/x']);
     expect(urls(h.stack.entries[0].children)).toEqual(['/shell/a', '/shell/b/1']);
   });
+
+  it('refuses a second frame in the same page', async () => {
+    await h.stack.navigateByUrl('/shell/a');
+    const other = new FakeHost();
+    other.stack = h.stack;
+
+    expect(() => h.stack.attachChildFrame(h.stack.entries[0], other)).toThrow(/already shows a frame/);
+  });
+
+  it('can go back to a previous page while any frame has one', async () => {
+    await h.stack.navigateByUrl('/shell/a');
+    expect(h.stack.canGoBackToPreviousPage()).toBe(false);
+    await h.stack.navigateByUrl('/shell/b/1');
+    expect(h.stack.canGoBackToPreviousPage()).toBe(true);
+  });
+
+  it('makes a stack declared by a page inside a frame the active one', async () => {
+    await h.stack.router.navigateByUrl('/shell/b/1/(tabs:y)');
+    await flush();
+    const [tabs] = h.stack.entries[0].children[0].embedded;
+
+    expect(h.manager.active).toBe(tabs);
+  });
+
+  it('finds the stack of a route of a covered page inside a frame', async () => {
+    await h.stack.navigateByUrl('/shell/a');
+    const route = frameOf(h.stack.entries[0]).activatedRoute!;
+    await h.stack.navigateByUrl('/shell/b/1');
+    await h.stack.navigateByUrl('/other');
+
+    expect(h.stack.allEntries.length).toBe(4);
+    expect(h.manager.stackForRoute(route)).toBe(h.stack);
+  });
 });

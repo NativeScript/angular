@@ -350,6 +350,11 @@ export class NavigationStack {
    * pages it creates get as their children's contexts, as a stock outlet's do.
    */
   attachChildFrame(host: StackEntry, outlet: StackOutletHost): ChildrenOutletContexts {
+    if (host.childFrame && host.childFrame !== outlet) {
+      throw new Error(
+        `NativeScript router: the page '${this.router.serializeUrl(host.current.url)}' already shows a frame. A page can show one unnamed page-router-outlet without routes; give the others a name or routes.`,
+      );
+    }
     const contexts = this.contextsBelow(host);
     if (!contexts) {
       throw new Error(`NativeScript router: the page of entry ${host.id} is not shown, so it cannot host a frame.`);
@@ -429,6 +434,28 @@ export class NavigationStack {
       return undone;
     }
     return this.backToPreviousPage();
+  }
+
+  /** Whether some frame of the stack has a page to go back to. */
+  canGoBackToPreviousPage(): boolean {
+    return this.chain.some((entry) => this.frameOf(entry).length > 1);
+  }
+
+  /**
+   * Every page of the stack, in every frame, covered or not.
+   *
+   * @internal
+   */
+  get allEntries(): StackEntry[] {
+    const all: StackEntry[] = [];
+    const visit = (entries: readonly StackEntry[]) => {
+      for (const entry of entries) {
+        all.push(entry);
+        visit(entry.children);
+      }
+    };
+    visit(this.history);
+    return all;
   }
 
   /** Removes the current page of the innermost frame that has a page to go back to, with every step it has taken. */
