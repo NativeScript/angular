@@ -10,6 +10,7 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     passWithNoTests: true,
+    setupFiles: ['src/lib/router/testing/setup.ts'],
     reporters: ['default'],
     coverage: {
       reportsDirectory: '../../coverage/packages/angular',

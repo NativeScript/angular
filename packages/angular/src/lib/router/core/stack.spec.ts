@@ -69,7 +69,7 @@ describe('NavigationStack', () => {
 
   afterEach(() => {
     h?.destroy();
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   });
 
   describe('creating an entry', () => {
@@ -607,7 +607,7 @@ describe('NavigationStack', () => {
     });
 
     it('passes the component of the page to its canDeactivate guard', async () => {
-      const guard = jest.fn(() => true);
+      const guard = vi.fn(() => true);
       h = createStackHarness([
         { path: 'a', component: PageA },
         { path: 'b', component: PageB, canDeactivate: [guard] },
@@ -639,7 +639,7 @@ describe('NavigationStack', () => {
     });
 
     it('does not ask a route the destination shares with the entry being left', async () => {
-      const guard = jest.fn(() => false);
+      const guard = vi.fn(() => false);
       h = createStackHarness([
         {
           path: 'list',
@@ -692,7 +692,7 @@ describe('NavigationStack', () => {
       expect(urls()).toEqual(['/a', '/b']);
 
       allow = true;
-      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       expect(h.host.userBack()).toBe(true);
       expect(urls()).toEqual(['/a']);
       expect(warn).not.toHaveBeenCalled();
@@ -705,7 +705,7 @@ describe('NavigationStack', () => {
       ]);
       await h.stack.navigateByUrl('/a');
       await h.stack.navigateByUrl('/b');
-      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
       expect(h.host.userBack()).toBe(true);
 
@@ -720,7 +720,7 @@ describe('NavigationStack', () => {
       ]);
       await h.stack.navigateByUrl('/a');
       await h.stack.navigateByUrl('/b');
-      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
       h.host.forcedBack();
 
@@ -917,7 +917,7 @@ describe('NavigationStack', () => {
 
     it('report the first navigation of a stack that cannot be empty as an error', async () => {
       h = createStackHarness([{ path: 'private', component: PageA, canActivate: [() => false] }], { required: true });
-      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
       await expect(h.stack.router.navigateByUrl('/private')).resolves.toBe(false);
       await flush();

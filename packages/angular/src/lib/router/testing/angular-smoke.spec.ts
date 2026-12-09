@@ -8,7 +8,7 @@ import {
 } from '@angular/core';
 import { DefaultUrlSerializer, PRIMARY_OUTLET, UrlSerializer, UrlTree } from '@angular/router';
 
-describe('Angular router in headless Jest', () => {
+describe('Angular router in headless tests', () => {
   describe('DefaultUrlSerializer', () => {
     const serializer = new DefaultUrlSerializer();
 

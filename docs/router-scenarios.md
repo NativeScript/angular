@@ -4,7 +4,7 @@ The situations the router has to get right, written as setups and expected outco
 
 Vocabulary (design §3): a **stack** is one linear history in one frame. A stack is either **embedded** in a page of another stack (a tab, a nested frame) or the root of a **layer** (the window's content, a modal, an overlay opened through a root layout). Layers have an order; the **active stack** is where a back that names no stack goes.
 
-Status key: **J** covered by a Jest spec with fake outlets · **D** covered by a device spec · **–** not covered yet.
+Status key: **J** covered by a headless (Vitest) spec with fake outlets · **D** covered by a device spec · **–** not covered yet.
 
 ## Rules the scenarios encode
 

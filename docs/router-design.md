@@ -1,6 +1,6 @@
 # NativeScript Router — design sketch
 
-Status: **design, partly implemented.** The core, the experimental provider and the `page-router-outlet` on a `Frame` exist and are tested in Jest, on an iOS 26 simulator and on an Android 15 emulator; §13 says what is built and what is not. Written against `@angular/router` 22.0.8 and `@nativescript/core` 9.
+Status: **design, partly implemented.** The core, the experimental provider and the `page-router-outlet` on a `Frame` exist and are tested headlessly with Vitest, on an iOS 26 simulator and on an Android 15 emulator; §13 says what is built and what is not. Written against `@angular/router` 22.0.8 and `@nativescript/core` 9.
 
 Provenance: the original design discussion (2026-08-17) is lost; only the prompts survived. Items marked **[decided]** come from those prompts or from the follow-up review of this document (2026-11-14). Everything else is a proposal and is open to change. API names are illustrative throughout. [§12](#12-decisions-and-open-points) lists the decisions taken and what is still open. Choices made during implementation that were not yours are logged separately in `docs/router-decisions.md`.
 
@@ -401,7 +401,7 @@ None of these block the design; each one removes a runtime recovery from `intern
 
 Implemented and committed on `feat/native-router` (see `docs/router-decisions.md` for the choices made on the way and `docs/router-scenarios.md` for what is tested):
 
-- **Core** (`router/core`, Jest, no device): a stock router per stack; entries and steps; back and native removals outside the pipeline; the §7 guard rules; layers, the positional active stack and selection; entries owning embedded stacks; named route sets; a headless provider.
+- **Core** (`router/core`, Vitest, no device): a stock router per stack; entries and steps; back and native removals outside the pipeline; the §7 guard rules; layers, the positional active stack and selection; entries owning embedded stacks; named route sets; a headless provider.
 - **NativeScript layer, proven on an iOS 26 simulator and an Android 15 emulator:** `provideExperimentalNativeScriptRouter`; `PageStackOutlet` (same `page-router-outlet` selector) for the root stack, for stacks embedded in a page and for stacks in a dialog; `RouterExtensions` on stacks under its legacy token; legacy `nsRouterLink`/`nsRouterLinkActive` unchanged; component input binding; navigating a stack that is not on screen; native back over one or several pages.
 
 Not built yet, roughly in the order they matter:
