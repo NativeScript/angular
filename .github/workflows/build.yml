@@ -74,7 +74,7 @@ jobs:
         timeout-minutes: 5
         run: npm install --no-audit --no-fund
       - name: Test on iOS Simulator
-        run: npx nx test ${{ env.TEST_PROJECT }} ios --flags="--justlaunch --disable-npm-install --log=trace"
+        run: npx nx test ${{ env.TEST_PROJECT }} ios --flags="--justlaunch --disable-npm-install"
 
   test-android:
     name: Test (Android)
