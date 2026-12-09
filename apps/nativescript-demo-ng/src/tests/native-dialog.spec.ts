@@ -1,11 +1,27 @@
-import { Component, inject, NO_ERRORS_SCHEMA, TemplateRef, ViewChild, ViewContainerRef } from '@angular/core';
+import {
+  AfterViewInit,
+  Component,
+  ElementRef,
+  inject,
+  NO_ERRORS_SCHEMA,
+  Renderer2,
+  TemplateRef,
+  ViewChild,
+  ViewContainerRef,
+} from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { FrameService, NativeDialogRef, NativeDialogService, NativeScriptCommonModule, NSLocationStrategy } from '@nativescript/angular';
-import { View } from '@nativescript/core';
+import {
+  FrameService,
+  NativeDialogRef,
+  NativeDialogService,
+  NativeScriptCommonModule,
+  NSLocationStrategy,
+} from '@nativescript/angular';
+import { Frame, GridLayout, isIOS, Label, LayoutBase, Page, View } from '@nativescript/core';
 import { firstValueFrom } from 'rxjs';
 
 import { FakeFrameService } from './ns-location-strategy.spec';
-import { closeRemainingModals, isPresentingModally, topRootModalView } from './test-utils.spec';
+import { closeRemainingModals, isPresentingModally, topRootModalView, waitUntil } from './test-utils.spec';
 
 @Component({
   selector: 'dialog-content-comp',
@@ -15,6 +31,60 @@ import { closeRemainingModals, isPresentingModally, topRootModalView } from './t
 })
 export class DialogContentComponent {
   ref = inject(NativeDialogRef<DialogContentComponent>);
+}
+
+@Component({
+  selector: 'modal-events-dialog-comp',
+  template: `<GridLayout
+    (showingModally)="events.push('showingModally')"
+    (shownModally)="events.push('shownModally')"
+  ></GridLayout>`,
+  imports: [NativeScriptCommonModule],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+export class ModalEventsDialogComponent {
+  events: string[] = [];
+  host: LayoutBase = inject(ElementRef).nativeElement;
+  renderer = inject(Renderer2);
+
+  /** Swaps the content root the way Angular HMR rebuilds a component's view in place. */
+  replaceRoot(): View {
+    const next = new GridLayout();
+    this.renderer.removeChild(this.host, this.host.getChildAt(0));
+    this.renderer.appendChild(this.host, next);
+    return next;
+  }
+}
+
+@Component({
+  selector: 'sized-dialog-comp',
+  template: `<GridLayout width="200" height="300"></GridLayout>`,
+  imports: [NativeScriptCommonModule],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+export class SizedDialogComponent {}
+
+@Component({
+  selector: 'frame-dialog-comp',
+  template: `<Frame #frame></Frame>`,
+  imports: [NativeScriptCommonModule],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+export class FrameDialogComponent implements AfterViewInit {
+  @ViewChild('frame', { static: true }) frame: ElementRef<Frame>;
+  label = new Label();
+
+  ngAfterViewInit() {
+    this.label.text = 'frame dialog content';
+    this.frame.nativeElement.navigate({
+      create: () => {
+        const page = new Page();
+        page.content = this.label;
+        return page;
+      },
+      animated: false,
+    });
+  }
 }
 
 @Component({
@@ -35,7 +105,14 @@ export class DialogHostComponent {
 describe('native-dialog', () => {
   beforeEach(() => {
     return TestBed.configureTestingModule({
-      imports: [DialogHostComponent, DialogContentComponent, NativeScriptCommonModule],
+      imports: [
+        DialogHostComponent,
+        DialogContentComponent,
+        ModalEventsDialogComponent,
+        SizedDialogComponent,
+        FrameDialogComponent,
+        NativeScriptCommonModule,
+      ],
       providers: [{ provide: FrameService, useValue: new FakeFrameService() }, NSLocationStrategy],
     }).compileComponents();
   });
@@ -49,75 +126,114 @@ describe('native-dialog', () => {
     return fixture.componentRef.instance;
   }
 
-  it(
-    'afterOpened emits once the modal is fully presented',
-    async () => {
-      const host = await createHost();
-      const ref = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef });
-      await firstValueFrom(ref.afterOpened());
-      const closed = firstValueFrom(ref.afterClosed());
-      ref.close();
-      await closed;
-    },
-    10000,
-  );
+  it('afterOpened emits once the modal is fully presented', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(ref.afterOpened());
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
 
-  it(
-    'afterClosed emits only after the native dismissal completes, so a new dialog can open immediately',
-    async () => {
-      const host = await createHost();
-      const hostView: View = host.vcRef.element.nativeElement;
+  it('afterClosed emits only after the native dismissal completes, so a new dialog can open immediately', async () => {
+    const host = await createHost();
+    const hostView: View = host.vcRef.element.nativeElement;
 
-      const firstRef = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef });
-      await firstValueFrom(firstRef.afterOpened());
+    const firstRef = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(firstRef.afterOpened());
 
-      const events: string[] = [];
-      firstRef.beforeClosed().subscribe(() => events.push('beforeClosed'));
-      firstRef.afterClosed().subscribe(() => events.push('afterClosed'));
+    const events: string[] = [];
+    firstRef.beforeClosed().subscribe(() => events.push('beforeClosed'));
+    firstRef.afterClosed().subscribe(() => events.push('afterClosed'));
 
-      const closed = firstValueFrom(firstRef.afterClosed());
-      firstRef.close('first result');
-      expect(await closed).toEqual('first result');
-      expect(events).toEqual(['beforeClosed', 'afterClosed']);
-      // On iOS a premature afterClosed would leave the parent still presenting the old
-      // view controller, which is what makes the next showModal fail.
-      expect(isPresentingModally(hostView)).toBe(false);
+    const closed = firstValueFrom(firstRef.afterClosed());
+    firstRef.close('first result');
+    expect(await closed).toEqual('first result');
+    expect(events).toEqual(['beforeClosed', 'afterClosed']);
+    // On iOS a premature afterClosed would leave the parent still presenting the old
+    // view controller, which is what makes the next showModal fail.
+    expect(isPresentingModally(hostView)).toBe(false);
 
-      const secondRef = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef });
-      await firstValueFrom(secondRef.afterOpened());
-      const secondClosed = firstValueFrom(secondRef.afterClosed());
-      secondRef.close();
-      await secondClosed;
-    },
-    15000,
-  );
+    const secondRef = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(secondRef.afterOpened());
+    const secondClosed = firstValueFrom(secondRef.afterClosed());
+    secondRef.close();
+    await secondClosed;
+  }, 15000);
 
-  it(
-    'afterClosed emits when a component dialog is dismissed natively',
-    async () => {
-      const host = await createHost();
-      const ref = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef });
-      await firstValueFrom(ref.afterOpened());
+  it('afterClosed emits when a component dialog is dismissed natively', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(ref.afterOpened());
 
-      const closed = firstValueFrom(ref.afterClosed());
-      // Dismiss through core, like the user swiping down or pressing back.
-      topRootModalView().closeModal();
-      await closed;
-    },
-    10000,
-  );
+    const closed = firstValueFrom(ref.afterClosed());
+    // Dismiss through core, like the user swiping down or pressing back.
+    topRootModalView().closeModal();
+    await closed;
+  }, 10000);
 
-  it(
-    'afterClosed emits when a template dialog is dismissed natively',
-    async () => {
-      const host = await createHost();
-      const ref = host.dialog.open(host.dialogTemplate, { viewContainerRef: host.vcRef });
-      await firstValueFrom(ref.afterOpened());
+  it('afterClosed emits when a template dialog is dismissed natively', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(host.dialogTemplate, { viewContainerRef: host.vcRef });
+    await firstValueFrom(ref.afterOpened());
 
-      const closed = firstValueFrom(ref.afterClosed());
-      topRootModalView().closeModal();
-      await closed;
-    },
-    10000,
-  );
+    const closed = firstValueFrom(ref.afterClosed());
+    topRootModalView().closeModal();
+    await closed;
+  }, 10000);
+
+  it('raises showingModally and shownModally on the content root', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(ModalEventsDialogComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(ref.afterOpened());
+    expect(ref.componentInstance.events).toEqual(['showingModally', 'shownModally']);
+
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
+
+  it('stays presented and closable after the content root is replaced', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(ModalEventsDialogComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(ref.afterOpened());
+    const presented = topRootModalView();
+
+    const next = ref.componentInstance.replaceRoot();
+    expect(next.isLoaded).toBe(true);
+    expect(topRootModalView()).toBe(presented);
+
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
+
+  it('sizes the presented view from the content root', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(SizedDialogComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(ref.afterOpened());
+    const presented = topRootModalView();
+    expect(presented.width).toBe(200);
+    expect(presented.height).toBe(300);
+    if (isIOS) {
+      const size = presented.viewController.preferredContentSize;
+      expect([size.width, size.height]).toEqual([200, 300]);
+    }
+
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
+
+  it('lays out a dialog whose content root is a Frame', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(FrameDialogComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(ref.afterOpened());
+    const label = ref.componentInstance.label;
+    await waitUntil(() => label.isLoaded && label.getActualSize().height > 0);
+
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
 });
