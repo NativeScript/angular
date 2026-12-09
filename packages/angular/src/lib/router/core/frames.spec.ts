@@ -26,14 +26,29 @@ describe('frames inside pages', () => {
       children: [
         { path: '', pathMatch: 'full', redirectTo: 'a' },
         { path: 'a', component: PageA },
-        { path: 'b/:id', component: PageB, canDeactivate: [leaveB] },
+        {
+          path: 'b/:id',
+          component: PageB,
+          canDeactivate: [leaveB],
+          children: [
+            { path: 'x', outlet: 'tabs', component: PageA },
+            { path: 'y', outlet: 'tabs', component: PageA },
+          ],
+        },
       ],
+    },
+    {
+      path: 'bare',
+      component: Shell,
+      children: [{ path: 'c', component: PageA }],
     },
     { path: 'other', component: Other },
   ];
 
   const serialize = (entry: StackEntry) => h.manager.urlSerializer.serialize(entry.url);
   const urls = (entries: readonly StackEntry[]) => entries.map(serialize);
+  /** The URL of the stack without the stacks its pages show. */
+  const own = () => serialize(h.stack.chain[h.stack.chain.length - 1]);
   const frameOf = (entry: StackEntry | undefined) => {
     const frame = entry && frames.get(entry);
     if (!frame) {
@@ -44,6 +59,15 @@ describe('frames inside pages', () => {
   const attachLate = (entry: StackEntry) => {
     const frame = new FakeHost();
     frame.stack = h.stack;
+    frame.created = (page) => {
+      if (serialize(page).startsWith('/shell/b/')) {
+        const tabs = h.manager.createStack({ routes: h.manager.routesFor('tabs', page)!, name: 'tabs', host: page });
+        const outlet = new FakeHost();
+        outlet.stack = tabs;
+        tabs.attachOutlet(outlet);
+        void tabs.start('x');
+      }
+    };
     frames.set(entry, frame);
     h.stack.attachChildFrame(entry, frame);
     return frame;
@@ -55,7 +79,7 @@ describe('frames inside pages', () => {
     refuse = false;
     h = createStackHarness(routes);
     h.host.created = (entry) => {
-      if (eager && serialize(entry).startsWith('/shell')) {
+      if (eager && /^\/(shell|bare)/.test(serialize(entry))) {
         attachLate(entry);
       }
     };
@@ -88,7 +112,7 @@ describe('frames inside pages', () => {
     expect(urls(shell.children)).toEqual(['/shell/a', '/shell/b/1', '/shell/b/2']);
     expect(frame.kinds).toEqual(['push', 'push', 'push']);
     expect(frame.log).toEqual(['create:a', 'detach:a', 'create:b/1', 'detach:b/1', 'create:b/2']);
-    expect(h.stack.url).toBe('/shell/b/2');
+    expect(own()).toBe('/shell/b/2');
   });
 
   it('goes back in the innermost frame that can, without running anything for the page returned to', async () => {
@@ -104,7 +128,7 @@ describe('frames inside pages', () => {
     expect(urls(shell.children)).toEqual(['/shell/a']);
     expect(frame.kinds).toEqual(['push', 'push', 'pop']);
     expect(frame.log.slice(-2)).toEqual(['destroy:b/1', 'attach:a']);
-    expect(h.stack.url).toBe('/shell/a');
+    expect(own()).toBe('/shell/a');
     expect(h.stack.canGoBack()).toBe(false);
   });
 
@@ -116,7 +140,7 @@ describe('frames inside pages', () => {
     await expect(h.stack.back()).resolves.toBe(false);
 
     expect(urls(h.stack.entries[0].children)).toEqual(['/shell/a', '/shell/b/1']);
-    expect(h.stack.url).toBe('/shell/b/1');
+    expect(own()).toBe('/shell/b/1');
   });
 
   it('follows a native back in a frame synchronously', async () => {
@@ -129,7 +153,7 @@ describe('frames inside pages', () => {
     expect(frame.userBack()).toBe(true);
 
     expect(urls(shell.children)).toEqual(['/shell/a']);
-    expect(h.stack.url).toBe('/shell/a');
+    expect(own()).toBe('/shell/a');
     expect(frame.current?.label).toBe('a');
   });
 
@@ -140,7 +164,7 @@ describe('frames inside pages', () => {
     refuse = true;
 
     expect(frameOf(h.stack.entries[0]).userBack()).toBe(false);
-    expect(h.stack.url).toBe('/shell/b/1');
+    expect(own()).toBe('/shell/b/1');
   });
 
   it("pushes a new page in the stack's own frame, which takes the frame and its pages with it when it goes", async () => {
@@ -155,7 +179,7 @@ describe('frames inside pages', () => {
 
     await h.stack.back();
     await flush();
-    expect(h.stack.url).toBe('/shell/b/1');
+    expect(own()).toBe('/shell/b/1');
     expect(frameOf(shell).current?.label).toBe('b/1');
 
     await h.stack.navigateByUrl('/other', { clearHistory: true });
@@ -207,6 +231,76 @@ describe('frames inside pages', () => {
     expect(h.stack.entries.length).toBe(1);
     expect(shell.steps.length).toBe(2);
     await expect(h.stack.back()).resolves.toBe(true);
-    expect(h.stack.url).toBe('/shell/a');
+    expect(own()).toBe('/shell/a');
+  });
+
+  it("puts the snapshots of the routes a frame's pages share back when a page is returned to", async () => {
+    await h.stack.navigateByUrl('/shell/a?x=1');
+    await h.stack.navigateByUrl('/shell/b/1?x=2');
+    const shellRoute = h.host.activatedRoute!;
+    const seen: unknown[] = [];
+    shellRoute.queryParams.subscribe((params) => seen.push(params['x']));
+
+    await h.stack.back();
+
+    expect(shellRoute.snapshot).toBe(h.stack.router.routerState.snapshot.root.firstChild);
+    expect(shellRoute.snapshot.queryParams).toEqual({ x: '1' });
+    expect(shellRoute.firstChild?.snapshot.url.map(String)).toEqual(['a']);
+    expect(seen).toEqual(['2', '1']);
+  });
+
+  it('replaces the page that shows a frame when a navigation leaves that frame without a page', async () => {
+    await h.stack.navigateByUrl('/bare/c');
+    await h.stack.navigateByUrl('/bare');
+    await flush();
+
+    expect(urls(h.stack.entries)).toEqual(['/bare/c', '/bare']);
+    expect(h.stack.entries[1].children).toEqual([]);
+  });
+
+  it('starts a frame that is created again from the page it showed last', async () => {
+    await h.stack.navigateByUrl('/shell/a');
+    await h.stack.navigateByUrl('/shell/b/1');
+    await flush();
+    const [shell] = h.stack.entries;
+    h.stack.detachChildFrame(frameOf(shell));
+
+    const frame = attachLate(shell);
+    await flush();
+
+    expect(urls(shell.children)).toEqual(['/shell/b/1']);
+    expect(frame.kinds).toEqual(['push']);
+    expect(frame.current?.label).toBe('b/1');
+  });
+
+  it('shows the page a frame had again when activating a new page in it fails', async () => {
+    await h.stack.navigateByUrl('/shell/a');
+    await flush();
+    const [shell] = h.stack.entries;
+    const frame = frameOf(shell);
+    frame.failNextActivation = 'after-create';
+
+    await expect(h.stack.navigateByUrl('/shell/b/1')).rejects.toThrow('activation failed');
+    await flush();
+
+    expect(urls(shell.children)).toEqual(['/shell/a']);
+    expect(frame.kinds).toEqual(['push']);
+    expect(frame.current?.label).toBe('a');
+    expect(own()).toBe('/shell/a');
+  });
+
+  it('hands the stacks a page inside a frame declares the parts of a URL that name them', async () => {
+    await h.stack.navigateByUrl('/shell/a');
+    await h.stack.router.navigateByUrl('/shell/b/1/(tabs:y)');
+    await flush();
+
+    const page = h.stack.entries[0].children[1];
+    const [tabs] = page.embedded;
+    expect(urls(tabs.entries)).toEqual(['/y']);
+    expect(h.stack.router.url).toBe('/shell/b/1/(tabs~' + tabs.id + ':y)');
+
+    await h.stack.router.navigateByUrl('/shell/b/1/(tabs:x)');
+    expect(urls(tabs.entries)).toEqual(['/y', '/x']);
+    expect(urls(h.stack.entries[0].children)).toEqual(['/shell/a', '/shell/b/1']);
   });
 });

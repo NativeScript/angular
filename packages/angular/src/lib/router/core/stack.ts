@@ -356,7 +356,16 @@ export class NavigationStack {
     if (host.children.length === 0 && pagePaths(host.state.root, host.depth + 2).length > host.depth + 1) {
       const entry = new StackEntry(this.manager.nextEntryId(), this, host.leaf.current, host);
       host.children.push(entry);
-      this.enqueue({ kind: 'push', entry }, outlet);
+      this.enqueue({ kind: 'push', entry }, host);
+    } else if (host.children.length > 0) {
+      // A frame that is created again starts with the page it showed last; the pages it held
+      // before went with the native frame.
+      const kept = host.children[host.children.length - 1];
+      for (const gone of host.children.slice(0, -1)) {
+        this.discard(gone);
+      }
+      host.children.splice(0, host.children.length, kept);
+      this.enqueue({ kind: 'push', entry: kept }, host);
     }
     contexts.onChildOutletCreated(PRIMARY_OUTLET, outlet);
     const context = contexts.getContext(PRIMARY_OUTLET);
@@ -620,7 +629,11 @@ export class NavigationStack {
       replaced: level === 0 ? current.root : (currentPages[level]?.[0] ?? null),
     });
     for (let level = 0; level < depth; level++) {
-      if (level === chain.length && !targetPages[level]) {
+      if (level > 0 && !targetPages[level]) {
+        if (currentPages[level]) {
+          // A frame cannot show nothing: leaving one without a page replaces the page that shows it.
+          return replace(level - 1);
+        }
         break;
       }
       if (!samePagePath(targetPages[level], currentPages[level])) {
@@ -794,10 +807,9 @@ export class NavigationStack {
 
     const entry = commit.entry;
     const list = commit.host ? commit.host.children : this.history;
-    const frame = commit.host ? commit.host.childFrame : null;
     if (commit.kind === 'push') {
       list.push(entry);
-      this.enqueue({ kind: 'push', entry }, frame);
+      this.enqueue({ kind: 'push', entry }, commit.host);
       this.forwardPending(entry);
       return;
     }
@@ -807,7 +819,7 @@ export class NavigationStack {
     }
     list.length -= removed.length;
     list.push(entry);
-    this.enqueue({ kind: commit.kind, entry, removed }, frame);
+    this.enqueue({ kind: commit.kind, entry, removed }, commit.host);
     this.forwardPending(entry);
   }
 
@@ -856,11 +868,6 @@ export class NavigationStack {
     return entry.frameHost ? entry.frameHost.children : this.history;
   }
 
-  /** The presenter of the frame whose host is `host`: a frame inside a page, or the stack's own. */
-  private presenterOf(host: StackEntry | null): StackPresenter | null {
-    return host ? host.childFrame : this.presenter;
-  }
-
   private async leaveTop(host: StackEntry | null): Promise<boolean> {
     this.interrupt();
     const list = host ? host.children : this.history;
@@ -907,7 +914,7 @@ export class NavigationStack {
     }
 
     this.restore(host, [removed], destination);
-    this.enqueue({ kind: 'pop', removed: [removed], to: destination }, host ? host.childFrame : null);
+    this.enqueue({ kind: 'pop', removed: [removed], to: destination }, host);
     this.router.recordReturn(id, destination.url);
     this.router.emitStackEvent(new NavigationEnd(id, url, url));
     return true;
@@ -1125,13 +1132,16 @@ export class NavigationStack {
     }
   }
 
-  /** Queues `operation` for the frame `presenter` shows; the stack's own frame when it is `null`. */
-  private enqueue(operation: NativeOperation, presenter: StackPresenter | null = null): void {
-    const target = presenter;
+  /**
+   * Queues `operation` for the frame inside `host`'s page, or for the stack's own frame when `host`
+   * is `null`. An operation for a frame that no longer exists when its turn comes is dropped: a
+   * frame created again starts from the page it showed last.
+   */
+  private enqueue(operation: NativeOperation, host: StackEntry | null = null): void {
     this.operations = this.operations
       .then(() => {
-        if (target) {
-          return target.perform(operation);
+        if (host) {
+          return host.childFrame?.perform(operation);
         }
         return this.presenter
           ? this.presenter.perform(operation)

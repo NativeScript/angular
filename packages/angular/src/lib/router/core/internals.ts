@@ -190,23 +190,63 @@ export function dropNamedOutlets(state: RouterStateSnapshot): void {
   }
 }
 
+function shallowEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
+/** What the stock router does to a route it keeps for a new state: move it to its new snapshot and tell its observers. */
+function advance(route: Loose, snapshot: Loose): void {
+  const current: Loose | undefined = route['snapshot'];
+  route['_futureSnapshot'] = snapshot;
+  route['snapshot'] = snapshot;
+  if (!current || current === snapshot) {
+    return;
+  }
+  const emit = (name: string, value: unknown) => route[name]?.next?.(value);
+  if (!shallowEqual(current['queryParams'], snapshot['queryParams'])) {
+    emit('queryParams', snapshot['queryParams']);
+  }
+  if (current['fragment'] !== snapshot['fragment']) {
+    emit('fragment', snapshot['fragment']);
+  }
+  if (!shallowEqual(current['params'], snapshot['params'])) {
+    emit('params', snapshot['params']);
+  }
+  const sameUrl =
+    current['url'].length === snapshot['url'].length &&
+    current['url'].every((segment: unknown, index: number) => segment === snapshot['url'][index]);
+  if (!sameUrl) {
+    emit('url', snapshot['url']);
+  }
+  if (!shallowEqual(current['data'], snapshot['data'])) {
+    emit('data', snapshot['data']);
+  }
+}
+
 /**
- * Makes the routes of `state` navigate (`parent`, `children`, `pathFromRoot`, ...) within `state`
- * again. A route the stock router kept for a later navigation is linked to that navigation's state;
- * showing `state` again without the pipeline has to link it back, as committing it did.
+ * Makes `state` the one its routes belong to again, as committing it did: a route the stock router
+ * kept for a later navigation was linked to that navigation's state (`parent`, `children`,
+ * `pathFromRoot`) and moved to its snapshot, and showing `state` again without the pipeline has to
+ * undo both.
  */
 export function linkRouterState(state: RouterState): void {
-  const link = (node: { value: Loose; children: unknown[] }) => {
-    node.value['_routerState'] = state;
-    node.children.forEach((child) => link(child as typeof node));
-  };
-  const root = (state as unknown as Loose)['_root'];
-  if (!root || !('_routerState' in root.value)) {
+  type Node = { value: Loose; children: Node[] };
+  const root: Node | undefined = (state as unknown as Loose)['_root'];
+  const snapshotRoot: Node | undefined = (state.snapshot as unknown as Loose)['_root'];
+  if (!root || !snapshotRoot || !('_routerState' in root.value) || !('_futureSnapshot' in root.value)) {
     throw new Error(
       `NativeScript router: @angular/router ${VERSION.full} no longer links routes to their state the way this router expects.`,
     );
   }
-  link(root);
+  const link = (node: Node, snapshot: Node | undefined) => {
+    node.value['_routerState'] = state;
+    if (snapshot && snapshot.value['outlet'] === node.value['outlet']) {
+      advance(node.value, snapshot.value);
+    }
+    node.children.forEach((child, index) => link(child, snapshot?.children[index]));
+  };
+  link(root, snapshotRoot);
 }
 
 export function readDetachedSubtree(handle: DetachedRouteHandle): DetachedSubtree {

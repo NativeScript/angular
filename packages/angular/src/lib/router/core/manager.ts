@@ -2,6 +2,7 @@ import { EnvironmentInjector, InjectionToken } from '@angular/core';
 import { ActivatedRoute, Event, Routes, ROUTES, UrlSerializer } from '@angular/router';
 import { Observable, Subject, Subscription } from 'rxjs';
 import { loadedRoutesOf, recoverRouterInternals, ROUTE_SETS, ROUTER_INTERNALS, RouterInternals } from './internals';
+import { pagePaths } from './leaving';
 import { OutletPart, outletRoutes } from './outlets';
 import { StackEntry, StackPresenter } from './model';
 import { NavigationStack } from './stack';
@@ -247,9 +248,12 @@ export class NavigationManager {
     return outletRoutes(this.injector.get(ROUTES, []).flat(), name);
   }
 
+  /** Looks from the deepest route of `host`'s page up: down to where the page of a frame inside it starts. */
   private routesInPage(name: string, host: StackEntry): Routes | undefined {
-    const chain = [...host.snapshot.root.pathFromRoot];
-    for (let route = host.snapshot.root.firstChild; route; route = route.firstChild) {
+    const root = host.snapshot.root;
+    const nextPage = pagePaths(root, host.depth + 2)[host.depth + 1]?.[0];
+    const chain = [root];
+    for (let route = root.firstChild; route && route !== nextPage; route = route.firstChild) {
       chain.push(route);
     }
     for (const route of chain.reverse()) {
