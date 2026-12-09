@@ -2,7 +2,6 @@ import {
   ApplicationRef,
   ComponentRef,
   NgModuleRef,
-  StaticProvider,
   ɵresetCompiledComponents as resetCompiledComponents,
 } from '@angular/core';
 import { Application } from '@nativescript/core';
@@ -48,14 +47,6 @@ export interface NsNgDisposeOptions {
   reason?: NgModuleReason;
   /** Defaults to `true`. */
   disposePlatform?: boolean;
-  /**
-   * Providers added to every application bootstrapped through this package from now until
-   * the next `dispose()`. Lets a dev integration hand state to the next run.
-   *
-   * Static, because NgModule apps get them from the platform injector: that also means a
-   * provider their own modules declare for the same token wins there.
-   */
-  providers?: StaticProvider[];
 }
 
 /**
@@ -134,7 +125,6 @@ class NsNgRegistry {
   private hotRerunPending = false;
   private nextRun: Deferred<void> | null = null;
   private listeners = new Map<string, Set<Listener>>();
-  private carry: StaticProvider[] = [];
   /** The content request of each open window, kept across runs to rebuild it on reboot. */
   readonly windowRequests = new Map<string, NativeScriptWindowRequest>();
 
@@ -150,10 +140,6 @@ class NsNgRegistry {
     this.nextRun?.resolve();
     this.nextRun = null;
     return { hot };
-  }
-
-  carriedProviders(): StaticProvider[] {
-    return this.carry;
   }
 
   emit<K extends keyof NsNgEvents>(event: K, data: NsNgEvents[K]) {
@@ -178,7 +164,6 @@ class NsNgRegistry {
 
   dispose(options: NsNgDisposeOptions = {}) {
     this.disposeCurrent(options);
-    this.carry = options.providers ?? [];
     this.hotRerunPending = true;
   }
 
