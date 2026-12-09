@@ -21,14 +21,14 @@ Non-goals: browser/SSR support, sharing a history model with the web, keeping `N
 
 The legacy router (`packages/angular/src/lib/legacy/router`) runs the stock upstream `Router` and fakes a browser underneath it:
 
-| Mechanism today | Where | Why it hurts |
-| --- | --- | --- |
-| One URL tree, rebuilt on every `path()` call from per-outlet state stacks | `NSLocationStrategy.path()`, `Outlet.states` | Every stack must be expressible as one URL at all times; mutates upstream `UrlSegmentGroup` internals. |
-| Modals tracked by a global counter | `_modalNavigationDepth`, `Outlet.showingModal`, `upsertModalOutlet` | Only one "current" modal level is navigable. While a modal is open the stacks beneath it cannot be navigated. Same-route modals and reordered modals are not representable. |
-| Native back reported after the fact as a synthetic `popstate` | `PageRouterOutlet` `navigatedFrom` → `_beginBackPageNavigation` → `callPopState` | The page is already gone when guards run. A rejecting `canDeactivate` leaves the native stack and router state diverged; nothing resyncs them. |
-| A shared mutable "going back" flag read by three classes | `Outlet.isPageNavigationBack` in outlet, location strategy, reuse strategy | Ordering-dependent; flags can stick if a navigation is cancelled. |
-| Page retention bolted on through `RouteReuseStrategy` | `NSRouteReuseStrategy`, `DetachedStateCache`, `markCacheForClear`/`markCacheForPop` | Retention is intrinsic to a native stack, but is expressed as detach/store/retrieve, with cache wipes racing `navigatedTo` against Angular's commit. |
-| Timing workarounds | `setTimeout(0)` in `_closeModalNavigation`, `setTimeout(10)` in `ModalDialogService.showModal` | Compensating for upstream's `setTimeout` around popstate. |
+| Mechanism today                                                           | Where                                                                                          | Why it hurts                                                                                                                                                                |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One URL tree, rebuilt on every `path()` call from per-outlet state stacks | `NSLocationStrategy.path()`, `Outlet.states`                                                   | Every stack must be expressible as one URL at all times; mutates upstream `UrlSegmentGroup` internals.                                                                      |
+| Modals tracked by a global counter                                        | `_modalNavigationDepth`, `Outlet.showingModal`, `upsertModalOutlet`                            | Only one "current" modal level is navigable. While a modal is open the stacks beneath it cannot be navigated. Same-route modals and reordered modals are not representable. |
+| Native back reported after the fact as a synthetic `popstate`             | `PageRouterOutlet` `navigatedFrom` → `_beginBackPageNavigation` → `callPopState`               | The page is already gone when guards run. A rejecting `canDeactivate` leaves the native stack and router state diverged; nothing resyncs them.                              |
+| A shared mutable "going back" flag read by three classes                  | `Outlet.isPageNavigationBack` in outlet, location strategy, reuse strategy                     | Ordering-dependent; flags can stick if a navigation is cancelled.                                                                                                           |
+| Page retention bolted on through `RouteReuseStrategy`                     | `NSRouteReuseStrategy`, `DetachedStateCache`, `markCacheForClear`/`markCacheForPop`            | Retention is intrinsic to a native stack, but is expressed as detach/store/retrieve, with cache wipes racing `navigatedTo` against Angular's commit.                        |
+| Timing workarounds                                                        | `setTimeout(0)` in `_closeModalNavigation`, `setTimeout(10)` in `ModalDialogService.showModal` | Compensating for upstream's `setTimeout` around popstate.                                                                                                                   |
 
 The root cause is upstream's shape, not our glue. In 22.0.8:
 
@@ -68,9 +68,10 @@ NavigationManager                          one per application
 └─ Window #2 ─ Stack (root)                [ /document/42 ]
 ```
 
-**Stack** — one linear history, backed by one native `Frame`. Has a stable id, an optional *name* (which route set it renders, see §5), a parent (the entry or presentation that hosts it), and an ordered list of entries. A stack is the only place where "back" has a meaning.
+**Stack** — one linear history, backed by one native `Frame`. Has a stable id, an optional _name_ (which route set it renders, see §5), a parent (the entry or presentation that hosts it), and an ordered list of entries. A stack is the only place where "back" has a meaning.
 
 **Entry** — one page in a stack. Owns:
+
 - its URL (relative to its stack) and its own `RouterState` subtree, i.e. its own `ActivatedRoute` instances;
 - the live page and component, kept alive for as long as the entry is in the stack;
 - its injector (destroyed when the entry leaves the stack);
@@ -81,16 +82,16 @@ Retention is a property of the model: pushing never destroys the entry underneat
 
 **Presentation** — how a stack is attached to the world. Pluggable:
 
-| Presentation | Hosted by | Lifetime |
-| --- | --- | --- |
-| `window` | an OS window/scene | the window |
-| `embedded` | a stack outlet inside a page (tab content, split pane, nested frame) | the hosting entry |
-| `modal` | presented over another stack | until dismissed |
-| custom | anything implementing the presenter contract: floating panels, bottom sheets, picture-in-picture | defined by the presenter |
+| Presentation | Hosted by                                                                                        | Lifetime                 |
+| ------------ | ------------------------------------------------------------------------------------------------ | ------------------------ |
+| `window`     | an OS window/scene                                                                               | the window               |
+| `embedded`   | a stack outlet inside a page (tab content, split pane, nested frame)                             | the hosting entry        |
+| `modal`      | presented over another stack                                                                     | until dismissed          |
+| custom       | anything implementing the presenter contract: floating panels, bottom sheets, picture-in-picture | defined by the presenter |
 
 Presented stacks under a window form an **ordered list, not a strict LIFO**. Nothing in the router assumes "the top modal is the only navigable thing"; a presenter may reorder (`bringToFront`) or show several at once. This is what makes "two floating windows" and "fake modals that move up and down the stack" a presenter concern instead of a router rewrite. **[decided as a requirement]**
 
-**NavigationManager** — the one application-wide object. Owns the tree above, routes requests to stacks, coordinates navigations that span stacks, tracks the *active tree* (§8), and is the single place native events are reconciled.
+**NavigationManager** — the one application-wide object. Owns the tree above, routes requests to stacks, coordinates navigations that span stacks, tracks the _active tree_ (§8), and is the single place native events are reconciled.
 
 ### Layers and the active stack **[decided 2026-11-16]**
 
@@ -123,18 +124,19 @@ A stack is either **embedded** in a page of another stack (a tab, a nested frame
   ```
 
   Two instances of one route set are therefore two distinct outlets in the URL, and an unnamed stack is just its id. The id should be stable: fixed for the life of the stack and, ideally, derived from something reproducible (where the stack sits, what declared it) and not from a counter, so the same UI produces the same URL across runs. A key with no id, as existing code writes it (`feed:post/3`), keeps working and resolves by name (§5). The separator and the id scheme are still to be chosen (§12).
+
 - **Navigation.** A URL is parsed as a composite, compared with the current one, and each part that changed is dispatched to the stack that owns it, as one grouped navigation (§6).
 - **Events.** Every event of every stack is emitted, as it happens. Navigations on different stacks can overlap, so the events of two navigations may interleave; navigation ids are unique and increasing within one stack only, because each stack's router counts its own; pairing a `NavigationStart` with its terminal event across stacks needs the stack as well as the id. Delivering one navigation at a time was considered and deferred (§12).
 
 NativeScript additions (through a `NativeScriptRouter` type, absent from the upstream type), most of them carried over from `RouterExtensions`; like `navigate`, they pick their stack through `relativeTo`:
 
-| Member | Purpose |
-| --- | --- |
-| `back(options?)` / `canGoBack(options?)` | undo one step of a stack, whether an in-place step or a page (§5); bubbling policy in §7.5 |
-| `backToPreviousPage(options?)` / `canGoBackToPreviousPage(options?)` | pop the page, together with its in-place steps |
-| `present(commands, options)` | create a new stack, and its router, with a presentation (modal, window, custom); returns a handle with the `stack`, its root `ActivatedRoute`, `close(result)` and `closed` |
-| `close(options?)` | close a stack |
-| `stackFor(route)` | the `Stack` handle for a route: id, name, entries |
+| Member                                                               | Purpose                                                                                                                                                                     |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `back(options?)` / `canGoBack(options?)`                             | undo one step of a stack, whether an in-place step or a page (§5); bubbling policy in §7.5                                                                                  |
+| `backToPreviousPage(options?)` / `canGoBackToPreviousPage(options?)` | pop the page, together with its in-place steps                                                                                                                              |
+| `present(commands, options)`                                         | create a new stack, and its router, with a presentation (modal, window, custom); returns a handle with the `stack`, its root `ActivatedRoute`, `close(result)` and `closed` |
+| `close(options?)`                                                    | close a stack                                                                                                                                                               |
+| `stackFor(route)`                                                    | the `Stack` handle for a route: id, name, entries                                                                                                                           |
 
 The upstream methods keep their signatures. NativeScript options (`clearHistory`, `transition`, `animated`) stay on the extras object as today.
 
@@ -146,7 +148,7 @@ The upstream methods keep their signatures. NativeScript options (`clearHistory`
 const routes: Routes = [
   {
     path: 'home',
-    component: HomeComponent,                    // hosts three stack outlets
+    component: HomeComponent, // hosts three stack outlets
     children: [
       { path: 'feed', outlet: 'feed', loadChildren: () => import('./feed.routes') },
       { path: 'search', outlet: 'search', component: SearchComponent },
@@ -156,7 +158,7 @@ const routes: Routes = [
 ];
 ```
 
-- An outlet's *name* answers "which routes may render here". A stack named `feed` recognizes URLs against the routes declared with `outlet: 'feed'`.
+- An outlet's _name_ answers "which routes may render here". A stack named `feed` recognizes URLs against the routes declared with `outlet: 'feed'`.
 - Any number of live stacks may share a name: the same picker presented twice, the same route set shown in two windows, two split panes over the same routes. Identity is the stack id, never the name.
 - Existing apps keep working: `<page-router-outlet name="feed">`, `outlet: 'feed'` routes, `navigate([{ outlets: { feed: ['post', 3] } }])` and `/home/(feed:post/3//search:results)` URLs all still mean what they meant.
 
@@ -167,7 +169,10 @@ const routes: Routes = [
 
 ```ts
 // illustrative
-provideExperimentalNativeScriptRouter(routes, withRouteSet('picker', () => import('./picker.routes')));
+provideExperimentalNativeScriptRouter(
+  routes,
+  withRouteSet('picker', () => import('./picker.routes')),
+);
 router.present(['detail', id], { presentation: 'modal', outlet: 'picker' });
 router.present(['detail', id], { presentation: 'modal', routes: PICKER_ROUTES });
 ```
@@ -184,7 +189,11 @@ If routers end up hierarchical (§4), an injected child router adds a fourth, im
 
 ### Stack boundaries are discovered **[decided]**
 
-A route becomes a page of a stack because a stack outlet renders it; the route config does not have to say so. Today the boundary is inferred from the route tree, not yet reported by the outlet: the page is the first route with a component along the primary chain; a navigation whose page route (and the component-less routes above it) keeps the same config and parameters stays on the page, anything else is a new page. A navigation request is *(target stack, URL tree relative to that stack)*. Recognition is the stack's stock router working against the stack's route set. For child stacks (not built yet), the recognized tree has to be **partitioned at stack-outlet boundaries**: the part down to the first stack outlet becomes the entry on the target stack; each subtree under a child stack outlet becomes a request for that child stack (applied immediately if the child exists, held as its initial URL if its outlet has not rendered yet). An optional declaration in the config may be added later, for restoring state without rendering.
+A route becomes a page of a stack because a stack outlet renders it; the route config does not have to say so. Today the boundary is inferred from the route tree, not yet reported by the outlet: the page is the first route with a component along the primary chain; a navigation whose page route (and the component-less routes above it) keeps the same config and parameters stays on the page, anything else is a new page. A navigation request is _(target stack, URL tree relative to that stack)_. Recognition is the stack's stock router working against the stack's route set. For child stacks (not built yet), the recognized tree has to be **partitioned at stack-outlet boundaries**: the part down to the first stack outlet becomes the entry on the target stack; each subtree under a child stack outlet becomes a request for that child stack (applied immediately if the child exists, held as its initial URL if its outlet has not rendered yet). An optional declaration in the config may be added later, for restoring state without rendering.
+
+### Frames inside pages **[decided 2026-12-09]**
+
+An unnamed `page-router-outlet` in a page's template is a frame of the page's stack, not a stack of its own: one router navigates every frame of a stack. Each entry can hold the pages of the frame inside its page (`entry.children`), and a navigation changes the page of the shallowest frame whose page differs, with a native operation for that frame only. Pages are found frame by frame along the primary chain (`pagePaths`): the first route rendering a component is the page of the stack's own frame, the next one below it is the page of the frame inside that page, and so on, as deep as frames exist. Going back, by the router or natively, works per frame, innermost first, and a page that leaves its frame takes the frames inside it with it. Named outlets stay separate stacks (D42–D45, D55); unnamed nested outlets with `[routes]` or `provideStackRoutes` still show a stack of their own. Decisions D56–D59.
 
 ### Plain `<router-outlet>` inside a page **[decided]**
 
@@ -212,7 +221,7 @@ request → recognize → guards → resolve → COMMIT → activation → nativ
 - **Everything asynchronous is before commit.** Recognition, lazy loading, guards and resolvers all run while the native stack is untouched, so a pending navigation can be cancelled at any moment at no cost.
 - **A pending navigation is bound to the entry it started from.** If that stack's top entry changes before commit — the user went back, a newer navigation committed, the stack was closed — the pending navigation is cancelled instead of landing on a stack it was not meant for.
 - **Commit is the point of no return, and it is synchronous.** From the moment the router takes on the new state to `NavigationEnd` nothing asynchronous happens. If activation succeeds the stack's history changes and exactly one native operation is enqueued: `push`, `pop(n)`, `replace`, or `reset` (`clearHistory`). If it throws, the previous state and the previous page are put back. Native operations for a stack run strictly in order, which removes the "quick navigation" races the legacy cache wipes exist for.
-- `NavigationEnd` fires at commit, as upstream. A NativeScript-only *settled* signal resolves when the native transition has finished.
+- `NavigationEnd` fires at commit, as upstream. A NativeScript-only _settled_ signal resolves when the native transition has finished.
 - **Cross-stack requests are grouped**: recognize and run guards for every affected stack first, then commit all or none.
 
 ### Native-first events
@@ -227,11 +236,11 @@ Upstream runs the same pipeline for every navigation, in either direction. Here 
 
 ### 7.1 What runs when
 
-| | Entry being **created** (push, replace, reset, a stack's first entry) | Entry being **left by a forward navigation** | Entry being **removed** |
-| --- | --- | --- | --- |
-| `canMatch`, `canActivate`, `canActivateChild`, lazy loading | run; may be async | — | — |
-| `resolve` | run; blocks the commit | — | — |
-| `canDeactivate` | — | run; may be async; `false` prevents the forward navigation **[decided]** | depends on who removes it, §7.4 |
+|                                                             | Entry being **created** (push, replace, reset, a stack's first entry) | Entry being **left by a forward navigation**                             | Entry being **removed**         |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
+| `canMatch`, `canActivate`, `canActivateChild`, lazy loading | run; may be async                                                     | —                                                                        | —                               |
+| `resolve`                                                   | run; blocks the commit                                                | —                                                                        | —                               |
+| `canDeactivate`                                             | —                                                                     | run; may be async; `false` prevents the forward navigation **[decided]** | depends on who removes it, §7.4 |
 
 - A forward navigation asks the `canDeactivate` guards of the entry it leaves, as on the web, even though that entry stays alive underneath. A dirty form can therefore still stop the user from navigating onwards.
 - Which guards and resolvers run on a forward navigation is decided by **upstream's own comparison** of the current and the target state, exactly as on the web: a route both share, with unchanged parameters, is neither asked nor resolved again, even though the new page gets route instances of its own.
@@ -240,11 +249,11 @@ Upstream runs the same pipeline for every navigation, in either direction. Here 
 
 ### 7.2 Rejections **[decided]**
 
-| Rejected navigation | Outcome |
-| --- | --- |
-| forward, on a stack that already shows something | stay where we are; `NavigationCancel`; nothing native happens |
-| first entry of a stack being presented (`present()` for a modal, window or custom presentation) | the stack is never presented; the returned handle reports the rejection |
-| first entry of a stack that has to exist (primary window root, embedded stack whose outlet is on screen) | the guard must supply a destination — see below |
+| Rejected navigation                                                                                      | Outcome                                                                 |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| forward, on a stack that already shows something                                                         | stay where we are; `NavigationCancel`; nothing native happens           |
+| first entry of a stack being presented (`present()` for a modal, window or custom presentation)          | the stack is never presented; the returned handle reports the rejection |
+| first entry of a stack that has to exist (primary window root, embedded stack whose outlet is on screen) | the guard must supply a destination — see below                         |
 
 A guard that says no is expected to say where to go instead: return a `UrlTree` or `RedirectCommand`, or call `navigate` itself before returning `false` (that navigation supersedes the rejected one and becomes the first entry). `canMatch` falling through to the next route works as upstream. If a first entry is rejected and nothing takes its place, the router does not invent a fallback: it raises a navigation error and the stack stays empty.
 
@@ -257,12 +266,12 @@ A guard that says no is expected to say where to go instead: return a `UrlTree` 
 
 ### 7.4 Removing an entry: when `canDeactivate` can be honoured **[decided]**
 
-| Who removes the entry | `canDeactivate` |
-| --- | --- |
-| the router: `back()`, `close()`, replace, `clearHistory` | run before commit; may be async; fully honoured |
+| Who removes the entry                                                            | `canDeactivate`                                                                                                                 |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| the router: `back()`, `close()`, replace, `clearHistory`                         | run before commit; may be async; fully honoured                                                                                 |
 | native, and the platform lets us refuse at the start (gesture begin, back press) | run **synchronously at that moment**: a synchronous `false` refuses the native navigation; a synchronous `true` lets it proceed |
-| native, answer is not synchronous | cannot be honoured: development-mode warning, guard ignored, navigation proceeds |
-| native, no chance to refuse at all (platform limitation, OS closing a window) | cannot be honoured: development-mode warning, guard ignored |
+| native, answer is not synchronous                                                | cannot be honoured: development-mode warning, guard ignored, navigation proceeds                                                |
+| native, no chance to refuse at all (platform limitation, OS closing a window)    | cannot be honoured: development-mode warning, guard ignored                                                                     |
 
 In every row the router ends up agreeing with native. A guard is either honoured or skipped; it never leaves the two sides apart.
 
@@ -278,12 +287,12 @@ For `back()` and system back, starting at the active stack: undo the last step i
 
 **Modals.** A modal with navigation is a stack with `modal` presentation and a router of its own. Two entry points, same result:
 
-- *route-first*: `router.present(['picker'], { presentation: 'modal', outlet: 'picker' })`;
-- *component-first*: open a dialog (`NativeDialog` / `ModalDialogService`) whose component contains a stack outlet; the outlet creates the stack when it initialises.
+- _route-first_: `router.present(['picker'], { presentation: 'modal', outlet: 'picker' })`;
+- _component-first_: open a dialog (`NativeDialog` / `ModalDialogService`) whose component contains a stack outlet; the outlet creates the stack when it initialises.
 
 The dialog services stop calling `_beginModalNavigation`/`_closeModalNavigation`; they only present and dismiss. Dismissal, whoever starts it, discards the stack.
 
-**Tabs and the active tree.** **[decided]** Each tab's content is an `embedded` stack hosted by the page that owns the tab bar. Which stacks are *active* — the path from a window's root down to the stack the user is looking at, the target of system back — is not decided by the router. The manager exposes an API to set the active tree, and the application or the plugin that owns the container (tab view, split view, custom presenter) calls it and defines what that means for its UI. Changing the active tree is not a navigation on any stack; the manager reports it as its own notification. A plugin is equally free to react to navigations, for example selecting a tab when its stack is navigated from outside.
+**Tabs and the active tree.** **[decided]** Each tab's content is an `embedded` stack hosted by the page that owns the tab bar. Which stacks are _active_ — the path from a window's root down to the stack the user is looking at, the target of system back — is not decided by the router. The manager exposes an API to set the active tree, and the application or the plugin that owns the container (tab view, split view, custom presenter) calls it and defines what that means for its UI. Changing the active tree is not a navigation on any stack; the manager reports it as its own notification. A plugin is equally free to react to navigations, for example selecting a tab when its stack is navigated from outside.
 
 **Windows.** Each window/scene has a root stack and its own tree beneath it. `present(..., { presentation: 'window' })` opens one. Requires verifying what `@nativescript/core` exposes for scenes today (§11).
 
@@ -304,15 +313,15 @@ Decision: **re-provide, don't copy.** **[decided 2026-11-16]** Each stack runs a
 
 All of it lives in `router/core/internals.ts`, is read at runtime from the router the application's root injector resolves, and is verified by shape with an error that names the Angular version. A router is never constructed just to be inspected: doing so re-binds the navigation services of a router already in use at that level.
 
-| Internal | Used for |
-| --- | --- |
-| `router.navigationTransitions`, `router.stateManager` and their classes; the config loader class | re-providing them per stack |
-| state manager: `commitTransition`, `handleRouterEvent`; fields `routerState`, `currentUrlTree`, `rawUrlTree` | hooking the commit; restoring an entry's state |
-| `navigationTransitions.navigationId` | ids for the navigations the stack performs itself |
-| the object handed to `RouteReuseStrategy.store` (`componentRef`, `route`, `contexts`) | re-attaching a detached page |
-| `ActivatedRouteSnapshot._environmentInjector` | the injector `canDeactivate` guards run in (falls back to the stack's) |
+| Internal                                                                                                     | Used for                                                               |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `router.navigationTransitions`, `router.stateManager` and their classes; the config loader class             | re-providing them per stack                                            |
+| state manager: `commitTransition`, `handleRouterEvent`; fields `routerState`, `currentUrlTree`, `rawUrlTree` | hooking the commit; restoring an entry's state                         |
+| `navigationTransitions.navigationId`                                                                         | ids for the navigations the stack performs itself                      |
+| the object handed to `RouteReuseStrategy.store` (`componentRef`, `route`, `contexts`)                        | re-attaching a detached page                                           |
+| `ActivatedRouteSnapshot._environmentInjector`                                                                | the injector `canDeactivate` guards run in (falls back to the stack's) |
 
-This is the trade for not vendoring: the coupling is to upstream's *behaviour* (these members and the order the pipeline calls them in), it is small, and it fails loudly and early instead of at sync time.
+This is the trade for not vendoring: the coupling is to upstream's _behaviour_ (these members and the order the pipeline calls them in), it is small, and it fails loudly and early instead of at sync time.
 
 ### What this costs compared with owning the pipeline
 
@@ -326,23 +335,23 @@ The new router takes over `packages/angular/src/lib/router`; the dead experiment
 
 ### Compatibility of upstream API
 
-| Upstream | On NativeScript |
-| --- | --- |
-| `navigate`, `navigateByUrl`, `createUrlTree`, `parseUrl`, `serializeUrl`, `isActive` | stock; the stack is picked through `relativeTo`, URLs are composite |
-| guards, resolvers, `RedirectCommand`, lazy loading, titles | stock on forward navigations; §7 for going back |
-| `withComponentInputBinding`, `withRouterConfig`, `withNavigationErrorHandler`, `withPreloading` | stock; to be verified per stack when the providers are written |
-| `routerLink`, `routerLinkActive` | supported directly; `nsRouterLink` kept as an alias carrying the native options |
-| `<router-outlet>` | supported as an in-place outlet inside a page, with a development-mode warning (§5) |
-| `extras.replaceUrl` | replace the top entry, or the current step when the navigation stays on the page |
-| `extras.skipLocationChange` | the destination is shown but **not kept in history** **[decided]**: it is marked transient, and the next forward navigation from it drops it from the stack, so going back from there lands on the step before it. Going back from the transient step itself behaves normally |
-| `extras.state`, `extras.info` | stored on the entry |
-| `extras.browserUrl` | accepted, ignored |
-| `Location` | per stack: `path()` is the stack's URL, nothing is written; no `popstate` |
-| `RouteReuseStrategy` | owned by the stack; an application-provided strategy is not consulted |
-| `TitleStrategy` | stock; a NativeScript default may set the page's action bar title |
-| `onSameUrlNavigation: 'reload'` | runs the navigation again on the page that is shown; it does not push a page or add a back step |
-| `canceledNavigationResolution`, `urlUpdateStrategy` | accepted, without effect |
-| `withViewTransitions`, `withInMemoryScrolling`, `withHashLocation`, `withExperimentalPlatformNavigation` | rejected with a development-mode error |
+| Upstream                                                                                                 | On NativeScript                                                                                                                                                                                                                                                               |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `navigate`, `navigateByUrl`, `createUrlTree`, `parseUrl`, `serializeUrl`, `isActive`                     | stock; the stack is picked through `relativeTo`, URLs are composite                                                                                                                                                                                                           |
+| guards, resolvers, `RedirectCommand`, lazy loading, titles                                               | stock on forward navigations; §7 for going back                                                                                                                                                                                                                               |
+| `withComponentInputBinding`, `withRouterConfig`, `withNavigationErrorHandler`, `withPreloading`          | stock; to be verified per stack when the providers are written                                                                                                                                                                                                                |
+| `routerLink`, `routerLinkActive`                                                                         | supported directly; `nsRouterLink` kept as an alias carrying the native options                                                                                                                                                                                               |
+| `<router-outlet>`                                                                                        | supported as an in-place outlet inside a page, with a development-mode warning (§5)                                                                                                                                                                                           |
+| `extras.replaceUrl`                                                                                      | replace the top entry, or the current step when the navigation stays on the page                                                                                                                                                                                              |
+| `extras.skipLocationChange`                                                                              | the destination is shown but **not kept in history** **[decided]**: it is marked transient, and the next forward navigation from it drops it from the stack, so going back from there lands on the step before it. Going back from the transient step itself behaves normally |
+| `extras.state`, `extras.info`                                                                            | stored on the entry                                                                                                                                                                                                                                                           |
+| `extras.browserUrl`                                                                                      | accepted, ignored                                                                                                                                                                                                                                                             |
+| `Location`                                                                                               | per stack: `path()` is the stack's URL, nothing is written; no `popstate`                                                                                                                                                                                                     |
+| `RouteReuseStrategy`                                                                                     | owned by the stack; an application-provided strategy is not consulted                                                                                                                                                                                                         |
+| `TitleStrategy`                                                                                          | stock; a NativeScript default may set the page's action bar title                                                                                                                                                                                                             |
+| `onSameUrlNavigation: 'reload'`                                                                          | runs the navigation again on the page that is shown; it does not push a page or add a back step                                                                                                                                                                               |
+| `canceledNavigationResolution`, `urlUpdateStrategy`                                                      | accepted, without effect                                                                                                                                                                                                                                                      |
+| `withViewTransitions`, `withInMemoryScrolling`, `withHashLocation`, `withExperimentalPlatformNavigation` | rejected with a development-mode error                                                                                                                                                                                                                                        |
 
 ### Abandoned: vendoring upstream's pipeline
 
@@ -368,25 +377,25 @@ None of these block the design; each one removes a runtime recovery from `intern
 
 ### Decided on review (2026-11-14)
 
-| # | Topic | Decision |
-| --- | --- | --- |
-| 1 | `Router` | The upstream shim for the whole application: all routes, composite URL via a custom tree/serializer, landing stack picked by `relativeTo`, all events emitted as they happen. Child routers register themselves; whether routers are hierarchical is an implementation detail (§4) |
-| 2 | Several stacks with one name | Outlet syntax targets the most recently active instance (§5) |
-| 3 | Stack boundaries | Discovered at runtime; optional declaration later (§5) |
-| 4 | In-place navigations | Add a back step; `back()` undoes one step, `backToPreviousPage()` and native back pop the page with its steps; warn when `<router-outlet>` is used in place of a stack outlet (§5) |
-| 5 | Resolver delay | Kept; no non-blocking mode (§7.3) |
-| 6 | `canDeactivate` on native back | Checked synchronously at the start where the platform allows; otherwise warn and ignore; router-provided context injectable for guards (§7.4) |
-| 7 | Modal/window route sets | Both: inside the routes config and provided separately (§5) |
-| 8 | `skipLocationChange` | Destination is transient: dropped from the stack by the next forward navigation (§9) |
-| 9 | Tab selection | Not the router's call: an API to set the active tree, driven by the app or plugins (§8) |
-| 10 | Packaging | New router takes over `router/`, exposed through an experimental provider (§9) |
-| 11 | `canDeactivate` on forward | Runs and can prevent the forward navigation. Presenting a modal is a new router, not a navigation of the presenter: no `canDeactivate`, no events there (§7.1) |
-| 12 | Rejected first entry with no destination | Navigation error, stack left empty; guards are expected to redirect or navigate (§7.2) |
-| 13 | Composite URL syntax | Serialized like named outlets; outlet key is the stack's name (if any) plus a unique, stable id (§4) |
-| 14 | Reusing upstream (2026-11-16) | Re-provide a stock router per stack; recover the unexported classes at runtime, with a note; no vendored code and no pinned Angular version (§9) |
-| 15 | Layers (2026-11-16) | Ordered and reorderable, closable in any order; navigating or selecting a tab never raises a layer; the active stack is found by position (§3) |
-| 16 | Empty outlets (2026-11-16) | Gone: no stand-in component and no extra frame for component-less named routes (§5) |
-| 17 | Scenarios (2026-11-16) | A catalog of varied cases the model is tested against (`docs/router-scenarios.md`) |
+| #   | Topic                                    | Decision                                                                                                                                                                                                                                                                           |
+| --- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `Router`                                 | The upstream shim for the whole application: all routes, composite URL via a custom tree/serializer, landing stack picked by `relativeTo`, all events emitted as they happen. Child routers register themselves; whether routers are hierarchical is an implementation detail (§4) |
+| 2   | Several stacks with one name             | Outlet syntax targets the most recently active instance (§5)                                                                                                                                                                                                                       |
+| 3   | Stack boundaries                         | Discovered at runtime; optional declaration later (§5)                                                                                                                                                                                                                             |
+| 4   | In-place navigations                     | Add a back step; `back()` undoes one step, `backToPreviousPage()` and native back pop the page with its steps; warn when `<router-outlet>` is used in place of a stack outlet (§5)                                                                                                 |
+| 5   | Resolver delay                           | Kept; no non-blocking mode (§7.3)                                                                                                                                                                                                                                                  |
+| 6   | `canDeactivate` on native back           | Checked synchronously at the start where the platform allows; otherwise warn and ignore; router-provided context injectable for guards (§7.4)                                                                                                                                      |
+| 7   | Modal/window route sets                  | Both: inside the routes config and provided separately (§5)                                                                                                                                                                                                                        |
+| 8   | `skipLocationChange`                     | Destination is transient: dropped from the stack by the next forward navigation (§9)                                                                                                                                                                                               |
+| 9   | Tab selection                            | Not the router's call: an API to set the active tree, driven by the app or plugins (§8)                                                                                                                                                                                            |
+| 10  | Packaging                                | New router takes over `router/`, exposed through an experimental provider (§9)                                                                                                                                                                                                     |
+| 11  | `canDeactivate` on forward               | Runs and can prevent the forward navigation. Presenting a modal is a new router, not a navigation of the presenter: no `canDeactivate`, no events there (§7.1)                                                                                                                     |
+| 12  | Rejected first entry with no destination | Navigation error, stack left empty; guards are expected to redirect or navigate (§7.2)                                                                                                                                                                                             |
+| 13  | Composite URL syntax                     | Serialized like named outlets; outlet key is the stack's name (if any) plus a unique, stable id (§4)                                                                                                                                                                               |
+| 14  | Reusing upstream (2026-11-16)            | Re-provide a stock router per stack; recover the unexported classes at runtime, with a note; no vendored code and no pinned Angular version (§9)                                                                                                                                   |
+| 15  | Layers (2026-11-16)                      | Ordered and reorderable, closable in any order; navigating or selecting a tab never raises a layer; the active stack is found by position (§3)                                                                                                                                     |
+| 16  | Empty outlets (2026-11-16)               | Gone: no stand-in component and no extra frame for component-less named routes (§5)                                                                                                                                                                                                |
+| 17  | Scenarios (2026-11-16)                   | A catalog of varied cases the model is tested against (`docs/router-scenarios.md`)                                                                                                                                                                                                 |
 
 ### Still open
 
@@ -402,6 +411,7 @@ None of these block the design; each one removes a runtime recovery from `intern
 Implemented and committed on `feat/native-router` (see `docs/router-decisions.md` for the choices made on the way and `docs/router-scenarios.md` for what is tested):
 
 - **Core** (`router/core`, Vitest, no device): a stock router per stack; entries and steps; back and native removals outside the pipeline; the §7 guard rules; layers, the positional active stack and selection; entries owning embedded stacks; named route sets; a headless provider.
+- **Frames inside pages** (D56): in the core, with Vitest specs; the NativeScript outlet does not use them yet.
 - **NativeScript layer, proven on an iOS 26 simulator and an Android 15 emulator:** `provideExperimentalNativeScriptRouter`; `PageStackOutlet` (same `page-router-outlet` selector) for the root stack, for stacks embedded in a page and for stacks in a dialog; `RouterExtensions` on stacks under its legacy token; legacy `nsRouterLink`/`nsRouterLinkActive` unchanged; component input binding; navigating a stack that is not on screen; native back over one or several pages.
 
 Not built yet, roughly in the order they matter:
@@ -418,8 +428,8 @@ Not built yet, roughly in the order they matter:
 // main.ts
 bootstrapApplication(AppComponent, {
   providers: [
-    provideExperimentalNativeScriptRouter(routes),           // instead of provideNativeScriptRouter
-    provideRouteSet('picker', pickerRoutes),                 // routes for stacks named "picker"
+    provideExperimentalNativeScriptRouter(routes), // instead of provideNativeScriptRouter
+    provideRouteSet('picker', pickerRoutes), // routes for stacks named "picker"
   ],
 });
 
@@ -449,7 +459,7 @@ dialog.open(OutletHost, {
 });
 
 // inside any page
-const router = inject(Router);                 // the router of the stack this page is in
-const extensions = inject(RouterExtensions);   // same API as before, bound to that stack
-const manager = inject(NavigationManager);     // every stack: manager.active, manager.find('picker'), manager.back()
+const router = inject(Router); // the router of the stack this page is in
+const extensions = inject(RouterExtensions); // same API as before, bound to that stack
+const manager = inject(NavigationManager); // every stack: manager.active, manager.find('picker'), manager.back()
 ```
