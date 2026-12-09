@@ -25,15 +25,11 @@ const nsng = (globalThis as any).nsng as NativeScriptAngularDevApi | undefined;
 | `on(event, callback)`  | subscribes to `beforeDispose`, `bootstrapped`, `bootstrapFailed`, `windowAttached`, `windowClosed`; returns an unsubscribe function |
 | `refreshStyles()`      | re-applies CSS to the root view of every window                                                                                     |
 
-### `dispose({ reason?, disposePlatform?, providers? })`
+### `dispose({ reason?, disposePlatform? })`
 
 Synchronous, and safe to call when nothing runs. It destroys every application and window component, the platform (unless `disposePlatform: false`), and calls `ɵresetCompiledComponents()`.
 
 Afterwards, the next `runNativeScriptAngularApp()` call, normally the entry module evaluated again, bootstraps right away with reason `hotreload` into the windows that are open, instead of waiting for a launch.
-
-`providers` are added to every application bootstrapped through this package (`bootstrapApplication`, `createApplication`) until the next `dispose()`. An integration uses them to hand state to the next run, for example the route to start at.
-
-NgModule apps (`platformNativeScript().bootstrapModule(...)`) get them from the platform that `platformNativeScript()` creates next. So they reach these apps only when `dispose()` also destroyed the platform (the default), and a provider the app's own modules declare for the same token wins. Because a platform injector only takes static providers, `providers` are `StaticProvider[]`.
 
 ### `whenStable({ timeout? })`
 
@@ -50,16 +46,16 @@ An entry-module HMR cycle:
 
 ```ts
 // before the entry module is evaluated again
-nsng.dispose({ providers: stateForTheNextRun });
+nsng.dispose();
 // the entry module runs runNativeScriptAngularApp() again, which bootstraps right away
 const { error } = await nsng.whenStable();
 ```
 
-State to keep across the reboot (the current route, open dialogs, caches) is read before `dispose()`, through `on('beforeDispose')` and the injectors returned by `getApplications()` / `getWindows()`, and handed over with `providers` or restored on `on('bootstrapped')`. That logic belongs to the integration, not to `@nativescript/angular`.
+State to keep across the reboot (the current route, open dialogs, caches) is read before `dispose()`, through `on('beforeDispose')` and the injectors returned by `getApplications()` / `getWindows()`, and restored on `on('bootstrapped')`, for each window. That logic belongs to the integration, not to `@nativescript/angular`.
 
 Keep that state until a run bootstraps successfully. After a failed bootstrap the run is still registered, so the next edit's `dispose()` raises `beforeDispose` again, but `getApplications()` is empty: an integration that reads its state there would replace the last good state with nothing.
 
-Component template and style updates through Angular's own `ɵɵreplaceMetadata` need none of this: they patch the running views.
+Component template and style updates through Angular's own `ɵɵreplaceMetadata` need none of this: they patch the running views. Any other change, a component's class included, needs the reboot.
 
 ## Legacy globals
 

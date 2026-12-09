@@ -4,7 +4,6 @@ import {
   Component,
   inject,
   Injectable,
-  InjectionToken,
   NO_ERRORS_SCHEMA,
   Provider,
 } from '@angular/core';
@@ -62,8 +61,6 @@ class WindowChildComponent {
 class WindowRootComponent {
   readonly window = inject(NATIVE_WINDOW);
 }
-
-const CARRIED = new InjectionToken<string>('carried');
 
 // The test runner's platform is the browser testing platform: give the applications the
 // providers the NativeScript platform has.
@@ -160,19 +157,5 @@ describe('NativeWindow integration', () => {
     const ref = bootstrapComponent(app, WindowRootComponent, { hostElement: new AppHostView(new Color('white')) });
 
     expect(seen).toEqual([ref]);
-  });
-
-  it('adds the providers handed to dispose() to the next applications', async () => {
-    devApi().dispose({ providers: [{ provide: CARRIED, useValue: 'carried' }] });
-    try {
-      const app = await createApplication(config());
-      apps.push(app);
-      expect(app.injector.get(CARRIED)).toBe('carried');
-    } finally {
-      devApi().dispose();
-    }
-    const next = await createApplication(config());
-    apps.push(next);
-    expect(next.injector.get(CARRIED, null)).toBeNull();
   });
 });
