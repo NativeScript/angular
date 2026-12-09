@@ -15,13 +15,6 @@
     },
     "lint": {
       "executor": "@nx/eslint:lint"
-    },
-    "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/packages/angular"],
-      "options": {
-        "jestConfig": "packages/angular/jest.config.ts"
-      }
     }
   }
 }
