@@ -1,4 +1,5 @@
 import {
+  ChangeDetectorRef,
   Component,
   Directive,
   ElementRef,
@@ -219,9 +220,54 @@ class NumberedPage extends TrackedPage {
   readonly name: string = inject(ActivatedRoute).snapshot.params['n'];
 }
 
+@Component(simple('frame a'))
+class FramePageA extends TrackedPage {}
+
+@Component(simple('frame b'))
+class FramePageB extends TrackedPage {}
+
+/** A page whose template shows a frame of its own stack. */
+@Component({
+  template: `<GridLayout><page-router-outlet></page-router-outlet></GridLayout>`,
+  imports: [NativeScriptCommonModule, PageStackOutlet],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+class ShellPage extends TrackedPage {
+  @ViewChild(PageStackOutlet, { static: true }) outlet: PageStackOutlet;
+  @ViewChild(PageStackOutlet, { static: true, read: ElementRef }) nested: ElementRef<Frame>;
+}
+
+/** A page that shows its frame only once asked to. */
+@Component({
+  template: `<GridLayout>
+    @if (show) {
+      <page-router-outlet></page-router-outlet>
+    }
+  </GridLayout>`,
+  imports: [NativeScriptCommonModule, PageStackOutlet],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+class LateShellPage extends TrackedPage {
+  show = false;
+  private readonly changeDetector = inject(ChangeDetectorRef);
+  @ViewChild(PageStackOutlet) outlet: PageStackOutlet | undefined;
+  @ViewChild(PageStackOutlet, { read: ElementRef }) nested: ElementRef<Frame> | undefined;
+
+  toggle(show: boolean): void {
+    this.show = show;
+    this.changeDetector.detectChanges();
+  }
+}
+
 const never = new Promise<string>(() => undefined);
 
 let allowLeave = true;
+let allowLeaveFramePage = true;
+
+const frameRoutes: Routes = [
+  { path: 'a', component: FramePageA },
+  { path: 'b/:id', component: FramePageB, canDeactivate: [() => allowLeaveFramePage] },
+];
 
 const routes: Routes = [
   { path: '', redirectTo: 'home', pathMatch: 'full' },
@@ -243,6 +289,8 @@ const routes: Routes = [
   { path: 'p/:n', component: NumberedPage },
   { path: 'slow', component: OtherPage, resolve: { value: () => never } },
   { path: 'guarded', component: CoverPage, canDeactivate: [() => allowLeave] },
+  { path: 'shell', component: ShellPage, children: frameRoutes },
+  { path: 'late', component: LateShellPage, children: frameRoutes },
 ];
 
 const sideRoutes: Routes = [{ path: 's1', component: SideOne }];
@@ -807,6 +855,223 @@ describe('experimental router stacks on Frames', () => {
       },
       SPEC_TIMEOUT,
     );
+  });
+
+  describe('a frame inside a page', () => {
+    const frameUrls = (outlet: PageStackOutlet) =>
+      root.entriesIn(outlet).map((entry) => root.router.serializeUrl(entry.url));
+    const framePages = (outlet: PageStackOutlet) =>
+      root.entriesIn(outlet).map((entry) => created.find((page) => page.entry === entry && !page.destroyed)?.page);
+
+    beforeEach(() => (allowLeaveFramePage = true));
+    afterEach(() => (allowLeaveFramePage = true));
+
+    /** `/shell/a`, then `/shell/b/1` below the shell, each settled in the frame inside the shell. */
+    async function shellOnB() {
+      await start('/shell/a');
+      const shell = one(ShellPage);
+      const nested = shell.nested.nativeElement;
+      const a = one(FramePageA);
+      await settledFrame(nested, a.page);
+      expect(await router.navigateByUrl('/shell/b/1')).toBe(true);
+      await root.whenSettled();
+      const b = one(FramePageB);
+      await settledFrame(nested, b.page);
+      return { shell, outlet: shell.outlet, nested, a, b };
+    }
+
+    it(
+      'pushes a page below the page in the frame inside it, and nowhere else',
+      async () => {
+        await setUp();
+        const { shell, outlet, nested, a, b } = await shellOnB();
+
+        expect([...manager.stacks]).toEqual([root]);
+        expect(a.stack).toBe(root);
+        expect(b.router).toBe(root.router);
+        expect(b.frame).toBe(nested);
+        expect(b.entry.frameHost).toBe(shell.entry);
+        expect(urls(root)).toEqual(['/shell/b/1']);
+        expect(pagesOf(frame)).toEqual([shell.page]);
+        expect(frameUrls(outlet)).toEqual(['/shell/a', '/shell/b/1']);
+        expect(pagesOf(nested)).toEqual([a.page, b.page]);
+        expect(router.url).toBe('/shell/b/1');
+
+        expect(await root.back()).toBe(true);
+        await root.whenSettled();
+        await settledFrame(nested, a.page);
+        await waitUntil(() => b.destroyed);
+        expect(frameUrls(outlet)).toEqual(['/shell/a']);
+        expect(pagesOf(nested)).toEqual([a.page]);
+        expect(pagesOf(frame)).toEqual([shell.page]);
+        expect(one(FramePageA)).toBe(a);
+        expect(router.url).toBe('/shell/a');
+      },
+      SPEC_TIMEOUT,
+    );
+
+    it(
+      'follows a native back in the frame inside a page synchronously',
+      async () => {
+        await setUp();
+        const { shell, outlet, nested, a, b } = await shellOnB();
+
+        if (isAndroid) {
+          Application.android.foregroundActivity.getOnBackPressedDispatcher().onBackPressed();
+        } else {
+          nested.goBack();
+        }
+        await waitUntil(() => nested.currentPage === a.page);
+
+        // Checked in the same turn that saw the frame arrive: nothing was waited for.
+        expect(frameUrls(outlet)).toEqual(['/shell/a']);
+        expect(router.url).toBe('/shell/a');
+        expect(urls(root)).toEqual(['/shell/a']);
+        await waitUntil(() => b.destroyed);
+        expect(one(FramePageA)).toBe(a);
+        expect(pagesOf(nested)).toEqual(framePages(outlet));
+        expect(pagesOf(frame)).toEqual([shell.page]);
+      },
+      SPEC_TIMEOUT,
+    );
+
+    it(
+      "pushes an absolute URL from a page inside the frame on the stack's own frame, and shows the frame as it was on return",
+      async () => {
+        await setUp();
+        const { shell, outlet, nested, a, b } = await shellOnB();
+
+        expect(await b.router.navigateByUrl('/other')).toBe(true);
+        await root.whenSettled();
+        const other = one(OtherPage);
+        await settledFrame(frame, other.page);
+        expect(urls(root)).toEqual(['/shell/b/1', '/other']);
+        expect(pagesOf(frame)).toEqual(entryPages(root));
+        expect(nested.isLoaded).toBe(false);
+        expect(pagesOf(nested)).toEqual([a.page, b.page]);
+
+        expect(await root.back()).toBe(true);
+        await root.whenSettled();
+        await settledFrame(frame, shell.page);
+        await waitUntil(() => other.destroyed);
+        expect(router.url).toBe('/shell/b/1');
+        expect(one(ShellPage)).toBe(shell);
+        expect(one(FramePageA)).toBe(a);
+        expect(one(FramePageB)).toBe(b);
+        expect(frameUrls(outlet)).toEqual(['/shell/a', '/shell/b/1']);
+        await waitUntil(() => nested.isLoaded);
+        expect(pagesOf(nested)).toEqual([a.page, b.page]);
+        expect(outlet.activatedRoute).toBe(b.injector.get(ActivatedRoute));
+
+        // The frame goes on working: the next back is its own.
+        expect(await root.back()).toBe(true);
+        await root.whenSettled();
+        await settledFrame(nested, a.page);
+        expect(frameUrls(outlet)).toEqual(['/shell/a']);
+        expect(urls(root)).toEqual(['/shell/a']);
+      },
+      SPEC_TIMEOUT,
+    );
+
+    it(
+      'keeps a page of the frame whose canDeactivate refuses a router back',
+      async () => {
+        await setUp();
+        const { outlet, nested, a, b } = await shellOnB();
+        allowLeaveFramePage = false;
+
+        expect(await root.back()).toBe(false);
+
+        expect(frameUrls(outlet)).toEqual(['/shell/a', '/shell/b/1']);
+        expect(router.url).toBe('/shell/b/1');
+        expect(b.destroyed).toBe(false);
+        expect(pagesOf(nested)).toEqual([a.page, b.page]);
+        expect(nested.navigationQueueIsEmpty()).toBe(true);
+      },
+      SPEC_TIMEOUT,
+    );
+
+    it(
+      'starts a frame that appears after its page from the page already shown below it, and from its last page when it appears again',
+      async () => {
+        await setUp();
+        await start('/late/a');
+        const late = one(LateShellPage);
+        expect(late.outlet).toBeUndefined();
+
+        late.toggle(true);
+        const outlet = late.outlet;
+        const nested = late.nested.nativeElement;
+        const a = one(FramePageA);
+        expect(a.frame).toBe(nested);
+        await root.whenSettled();
+        await settledFrame(nested, a.page);
+        expect(frameUrls(outlet)).toEqual(['/late/a']);
+
+        expect(await router.navigateByUrl('/late/b/1')).toBe(true);
+        await root.whenSettled();
+        await settledFrame(nested, one(FramePageB).page);
+        expect(frameUrls(outlet)).toEqual(['/late/a', '/late/b/1']);
+        expect(pagesOf(frame)).toEqual([late.page]);
+
+        late.toggle(false);
+        expect(live(FramePageA)).toEqual([]);
+        expect(live(FramePageB)).toEqual([]);
+
+        late.toggle(true);
+        const again = late.outlet;
+        const recreated = late.nested.nativeElement;
+        const b = one(FramePageB);
+        expect(b.frame).toBe(recreated);
+        await root.whenSettled();
+        await settledFrame(recreated, b.page);
+        expect(frameUrls(again)).toEqual(['/late/b/1']);
+        expect(pagesOf(recreated)).toEqual([b.page]);
+        expect(router.url).toBe('/late/b/1');
+      },
+      SPEC_TIMEOUT,
+    );
+
+    if (isAndroid) {
+      it(
+        "goes back on a back press in the frame inside a page first, then in the stack's own frame, asking canDeactivate",
+        async () => {
+          const pressBack = () => Application.android.foregroundActivity.getOnBackPressedDispatcher().onBackPressed();
+          await setUp();
+          await start('/p/a');
+          expect(await router.navigateByUrl('/shell/a')).toBe(true);
+          await root.whenSettled();
+          const shell = one(ShellPage);
+          const nested = shell.nested.nativeElement;
+          const a = one(FramePageA);
+          await settledFrame(nested, a.page);
+          expect(await router.navigateByUrl('/shell/b/1')).toBe(true);
+          await root.whenSettled();
+          const b = one(FramePageB);
+          await settledFrame(nested, b.page);
+
+          allowLeaveFramePage = false;
+          pressBack();
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          expect(frameUrls(shell.outlet)).toEqual(['/shell/a', '/shell/b/1']);
+          expect(nested.currentPage).toBe(b.page);
+          expect(nested.navigationQueueIsEmpty()).toBe(true);
+
+          allowLeaveFramePage = true;
+          pressBack();
+          await settledFrame(nested, a.page);
+          expect(frameUrls(shell.outlet)).toEqual(['/shell/a']);
+          expect(urls(root)).toEqual(['/p/a', '/shell/a']);
+
+          pressBack();
+          await settledFrame(frame, live(NumberedPage)[0].page);
+          await waitUntil(() => root.entries.length === 1);
+          expect(urls(root)).toEqual(['/p/a']);
+          await waitUntil(() => shell.destroyed && a.destroyed && b.destroyed);
+        },
+        SPEC_TIMEOUT,
+      );
+    }
   });
 
   describe('a native back over several pages', () => {
