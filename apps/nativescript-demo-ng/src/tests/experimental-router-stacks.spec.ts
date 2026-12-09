@@ -4,6 +4,7 @@ import {
   ElementRef,
   EnvironmentProviders,
   inject,
+  Injector,
   Input,
   NO_ERRORS_SCHEMA,
   OnDestroy,
@@ -33,7 +34,9 @@ import {
   PageStackOutlet,
   provideExperimentalNativeScriptRouter,
   provideRouteSet,
+  provideStackRoutes,
   RouterExtensions,
+  STACK_ROUTES,
   StackEntry,
 } from '@nativescript/angular';
 import { TRANSITION_TIMEOUT_MS } from '@nativescript/angular/lib/router/page-stack-outlet';
@@ -53,6 +56,7 @@ abstract class TrackedPage implements OnDestroy {
   readonly stack = inject(NavigationStack);
   readonly router = inject(Router);
   readonly extensions = inject(RouterExtensions);
+  readonly injector = inject(Injector);
   destroyed = false;
 
   constructor() {
@@ -132,6 +136,22 @@ class ModalHost {
   readonly ref = inject(NativeDialogRef<ModalHost>);
   readonly routes = modalRoutes;
 }
+
+@Component({
+  template: `<GridLayout><page-router-outlet initialUrl="m1"></page-router-outlet></GridLayout>`,
+  imports: [NativeScriptCommonModule, PageStackOutlet],
+  providers: [provideStackRoutes(modalRoutes)],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+class SelfRoutedModal {}
+
+/** Shows whatever routes the injector it is opened with provides. */
+@Component({
+  template: `<GridLayout><page-router-outlet initialUrl="m1"></page-router-outlet></GridLayout>`,
+  imports: [NativeScriptCommonModule, PageStackOutlet],
+  schemas: [NO_ERRORS_SCHEMA],
+})
+class RoutedModalHost {}
 
 @Component({
   template: `<GridLayout><page-router-outlet [routes]="routes" initialUrl="c1"></page-router-outlet></GridLayout>`,
@@ -658,6 +678,42 @@ describe('experimental router stacks on Frames', () => {
       await plainClosed;
       expect(manager.layers.length).toBe(1);
       expect(manager.active).toBe(root);
+    },
+    SPEC_TIMEOUT,
+  );
+
+  it(
+    'shows the routes a modal component provides itself, or that the injector it is opened with provides',
+    async () => {
+      await setUp();
+      await start();
+      const home = one(HomePage);
+
+      for (const open of [
+        () => home.dialog.open(SelfRoutedModal, { viewContainerRef: home.vcRef }),
+        () =>
+          home.dialog.open(RoutedModalHost, {
+            viewContainerRef: home.vcRef,
+            injector: Injector.create({ providers: provideStackRoutes(modalRoutes), parent: home.vcRef.injector }),
+          }),
+      ]) {
+        const dialog = open();
+        await firstValueFrom(dialog.afterOpened());
+        await waitUntil(() => childStack()?.entries.length === 1);
+        const modal = childStack();
+        await modal.whenSettled();
+        const m1 = one(ModalOne);
+        expect(m1.stack).toBe(modal);
+        expect(m1.injector.get(STACK_ROUTES, undefined)).toBeNull();
+        expect(await m1.extensions.navigate(['/m2'])).toBe(true);
+        expect(urls(modal)).toEqual(['/m1', '/m2']);
+
+        const closed = firstValueFrom(dialog.afterClosed());
+        dialog.close();
+        await closed;
+        await waitUntil(() => !manager.stacks.has(modal));
+      }
+      expect(urls(root)).toEqual(['/home']);
     },
     SPEC_TIMEOUT,
   );

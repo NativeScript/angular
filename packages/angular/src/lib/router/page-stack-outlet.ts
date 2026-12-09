@@ -43,6 +43,7 @@ import { RouterExtensions } from '../legacy/router/router-extensions';
 import { PAGE_FACTORY, PageFactory } from '../tokens';
 import { ViewUtil } from '../view-util';
 import { DIALOG_LAYER, Layer, NavigationManager } from './core/manager';
+import { STACK_ROUTES } from './core/provide';
 import { NativeOperation, StackEntry, StackOutletHost } from './core/model';
 import { NavigationStack } from './core/stack';
 import { StackRouterExtensions } from './router-extensions';
@@ -137,6 +138,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   private readonly dialog: unknown =
     inject(NativeDialogRef, { optional: true }) ?? inject(ModalDialogParams, { optional: true }) ?? null;
   private readonly dialogLayer = inject(DIALOG_LAYER, { optional: true });
+  private readonly providedRoutes = inject(STACK_ROUTES, { optional: true });
   private stack: NavigationStack | null = null;
   private contexts: ChildrenOutletContexts | null = null;
   private ownsStack = false;
@@ -190,7 +192,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     const name = this.name && this.name !== PRIMARY_OUTLET ? this.name : null;
     const named = name !== null;
     const root = this.manager.root;
-    if (!this.hostStack && !root.hasOutlet && !this.routes && !named) {
+    if (!this.hostStack && !root.hasOutlet && !this.routes && !this.providedRoutes && !named) {
       this.stack = root;
     } else {
       // A stack is embedded in the page it is declared in, unless a dialog sits between the two: then
@@ -198,12 +200,13 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
       const embedded =
         !!this.hostStack && !!this.hostEntry && (presentedBy.get(this.hostStack) ?? null) === this.dialog;
       const host = embedded && this.hostEntry ? this.hostEntry : undefined;
-      const declared = this.routes ?? (name !== null ? this.manager.routesFor(name, host) : undefined);
+      const declared =
+        this.routes ?? this.providedRoutes ?? (name !== null ? this.manager.routesFor(name, host) : undefined);
       const routes = declared && withoutEmptyOutlets(declared);
       if (!routes) {
         throw new Error(
           `NativeScript router: this page-router-outlet${named ? ` ('${name}')` : ''} shows a stack of its own, because it is inside a page or the root stack already has an outlet, but it has no routes. ` +
-            'Bind them with [routes], or give the outlet a name and register its routes with provideRouteSet(name, routes) or declare them in the root routes with outlet: name.',
+            'Bind them with [routes], provide them in the component with provideStackRoutes(routes), or give the outlet a name and register its routes with provideRouteSet(name, routes) or declare them in the root routes with outlet: name.',
         );
       }
       this.stack = this.manager.createStack({
@@ -304,6 +307,8 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
         { provide: Router, useValue: stack.router },
         { provide: NavigationStack, useValue: stack },
         { provide: StackEntry, useValue: entry },
+        // Routes provided for this outlet are not meant for the outlets inside the pages it shows.
+        { provide: STACK_ROUTES, useValue: null },
         {
           provide: RouterExtensions,
           useFactory: () =>

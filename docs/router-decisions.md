@@ -368,6 +368,13 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **Consequence to know:** navigation ids are per stack (D8), so two events with the same id can come from different stacks. Stock code that waits for "the next navigation to end" on the root router (`afterNextNavigation`, used for the pending-task tracking behind `ApplicationRef.whenStable`) can be released by another stack's navigation.
 - **Where:** `core/stack-router.ts` (`everything`, `ownEvents`), `core/manager.ts` (`root`).
 
+### D54. A component can provide the routes of the outlets in its template
+
+- **What (your call, 2026-12-09):** `provideStackRoutes(routes)` in a component's `providers` (a modal, a page that hosts tabs), or in the injector a dialog is opened with, gives the outlets below it their routes. An outlet's routes come from, in order: `[routes]`, the nearest `provideStackRoutes`, then the name-based lookup (D44). Each outlet hides the token from the injectors of the pages it shows, so an outlet inside one of those pages does not inherit them.
+- **Opening a routed modal without writing a host component** is not a separate API: open a component that only contains a `page-router-outlet`, with a custom injector that provides the routes.
+- **Where:** `core/provide.ts` (`STACK_ROUTES`, `provideStackRoutes`); `page-stack-outlet.ts`.
+- **Consequence to know:** these route sets have no name unless the outlet has one, so a parent cannot address them through the URL (D42). They are navigated by their own router, `RouterExtensions` in their pages, or `relativeTo` one of their routes.
+
 ## Known gaps
 
 - **iOS: going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck.** A bug in `@nativescript/core` (`ui/page/index.ios`), still present on core `main`. `viewWillDisappear` records `_presentedViewController` whenever the page has a presented controller, meant for "this page disappears because it presented something". When the page instead disappears because the frame pushes another page over it while its modal is up, the flag is recorded anyway; when the frame later goes back to it, `viewDidAppear` sees the flag and skips `setCurrent` and the frame's queue, so the back never completes and every later navigation of that frame queues behind it. Fix proposed upstream in NativeScript/NativeScript#11648. The outlet has no clean way around it; the device spec for it is pending on iOS until that is released.

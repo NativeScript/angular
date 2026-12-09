@@ -427,12 +427,26 @@ bootstrapApplication(AppComponent, {
 @Component({ imports: [PageStackOutlet], template: `<page-router-outlet></page-router-outlet>` })
 export class AppComponent {}
 
-// a dialog or a page with a stack of its own
+// a dialog or a page with a stack of its own, routes registered by name
 @Component({
   imports: [PageStackOutlet],
   template: `<page-router-outlet name="picker" initialUrl="/choose"></page-router-outlet>`,
 })
 export class PickerHost {}
+
+// a modal that carries its own routes
+@Component({
+  imports: [PageStackOutlet],
+  providers: [provideStackRoutes(checkoutRoutes)],
+  template: `<page-router-outlet initialUrl="cart"></page-router-outlet>`,
+})
+export class CheckoutModal {}
+
+// or any outlet-only host, opened with the routes in its injector
+dialog.open(OutletHost, {
+  viewContainerRef,
+  injector: Injector.create({ providers: provideStackRoutes(checkoutRoutes), parent: viewContainerRef.injector }),
+});
 
 // inside any page
 const router = inject(Router);                 // the router of the stack this page is in

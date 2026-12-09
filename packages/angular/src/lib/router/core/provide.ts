@@ -1,9 +1,29 @@
 import { LocationStrategy } from '@angular/common';
-import { EnvironmentInjector, EnvironmentProviders, inject, makeEnvironmentProviders } from '@angular/core';
+import {
+  EnvironmentInjector,
+  EnvironmentProviders,
+  inject,
+  InjectionToken,
+  makeEnvironmentProviders,
+  Provider,
+} from '@angular/core';
 import { provideRouter, Router, RouterFeatures, Routes } from '@angular/router';
 import { probeRouterInternals, ROUTE_SETS, ROUTER_INTERNALS } from './internals';
 import { NavigationManager } from './manager';
 import { StackLocationStrategy } from './stack-router';
+
+/** Routes provided for the outlets below a component; see {@link provideStackRoutes}. */
+export const STACK_ROUTES = new InjectionToken<Routes | null>('NativeScript stack routes');
+
+/**
+ * Gives the `page-router-outlet`s in a component (a modal, a page hosting tabs) the routes their
+ * stacks show, so the component carries its own flow. Use it in the component's `providers`, or in
+ * the injector a dialog is opened with. An outlet's own `[routes]` still takes precedence, and the
+ * pages an outlet shows do not see these routes: an outlet inside one of them needs its own.
+ */
+export function provideStackRoutes(routes: Routes): Provider[] {
+  return [{ provide: STACK_ROUTES, useValue: routes }];
+}
 
 /**
  * Registers the routes that stacks named `name` show: a modal, a tab, a second window. Several
