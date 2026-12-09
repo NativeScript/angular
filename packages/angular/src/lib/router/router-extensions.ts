@@ -53,7 +53,8 @@ export class StackRouterExtensions extends RouterExtensions {
   }
 
   override canGoBackToPreviousPage(options?: BackNavigationOptions): boolean {
-    return this.stackFor(options).entries.length > 1;
+    const stack = this.stackFor(options);
+    return stack.chain.some((entry) => (entry.frameHost ? entry.frameHost.children : stack.entries).length > 1);
   }
 
   private routerFor(route: ActivatedRoute | null | undefined): Router {
