@@ -91,13 +91,16 @@ interface PageRecord {
 }
 
 /**
- * Shows one navigation stack in a NativeScript `Frame`: every entry of the stack is a `Page` of the
- * frame, created when the entry is and kept alive while it is covered.
+ * Shows one frame of a navigation stack in a NativeScript `Frame`: every entry of that frame is a
+ * `Page` of the native frame, created when the entry is and kept alive while it is covered.
  *
  * The outlet shows the application's root stack when it is not inside a page of another stack, the
- * root stack has no outlet yet, and it has neither `[routes]` nor a `name`. Any other outlet creates a
- * stack of its own (a modal, a tab, a nested frame) from `[routes]` or from the route set registered
- * under its `name`, navigates it to `initialUrl`, and destroys it when the outlet is destroyed.
+ * root stack has no outlet yet, and it has neither `[routes]` nor a `name`. An outlet without a name,
+ * `[routes]` or routes provided with `provideStackRoutes`, inside a page and not in a dialog opened
+ * from that page, is a frame of the page's own stack: the stack's router navigates it, and pages
+ * below the page are shown in it (`initialUrl` is not used). Any other outlet creates a stack of its
+ * own (a modal, a tab) from `[routes]`, from provided routes or from the route set registered under
+ * its `name`, navigates it to `initialUrl`, and destroys it when the outlet is destroyed.
  *
  * @experimental
  */
@@ -139,9 +142,13 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     inject(NativeDialogRef, { optional: true }) ?? inject(ModalDialogParams, { optional: true }) ?? null;
   private readonly dialogLayer = inject(DIALOG_LAYER, { optional: true });
   private readonly providedRoutes = inject(STACK_ROUTES, { optional: true });
+  /** The contexts the page this outlet is in gives its outlets. */
+  private readonly pageContexts = inject(ChildrenOutletContexts, { optional: true });
   private stack: NavigationStack | null = null;
   private contexts: ChildrenOutletContexts | null = null;
   private ownsStack = false;
+  /** Set when this outlet shows the frame inside a page of {@link hostStack}, not a stack of its own. */
+  private frameHost: StackEntry | null = null;
 
   /** The live page of each entry. */
   private readonly records = new Map<StackEntry, PageRecord>();
@@ -192,21 +199,32 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     const name = this.name && this.name !== PRIMARY_OUTLET ? this.name : null;
     const named = name !== null;
     const root = this.manager.root;
+    // A stack is embedded in the page it is declared in, unless a dialog sits between the two: then
+    // it is that dialog's own layer, although it can still see the page that opened the dialog.
+    const embedded = !!this.hostStack && !!this.hostEntry && (presentedBy.get(this.hostStack) ?? null) === this.dialog;
+    if (embedded && !named && !this.routes && !this.providedRoutes && this.hostStack && this.hostEntry) {
+      this.stack = this.hostStack;
+      this.frameHost = this.hostEntry;
+      // The stack can activate the frame's first page before it hands the contexts back; the page this
+      // outlet is in provides the same ones.
+      this.contexts = this.pageContexts;
+      this.contexts = this.hostStack.attachChildFrame(this.hostEntry, this);
+      return;
+    }
     if (!this.hostStack && !root.hasOutlet && !this.routes && !this.providedRoutes && !named) {
       this.stack = root;
     } else {
-      // A stack is embedded in the page it is declared in, unless a dialog sits between the two: then
-      // it is that dialog's own layer, although it can still see the page that opened the dialog.
-      const embedded =
-        !!this.hostStack && !!this.hostEntry && (presentedBy.get(this.hostStack) ?? null) === this.dialog;
       const host = embedded && this.hostEntry ? this.hostEntry : undefined;
       const declared =
         this.routes ?? this.providedRoutes ?? (name !== null ? this.manager.routesFor(name, host) : undefined);
       const routes = declared && withoutEmptyOutlets(declared);
       if (!routes) {
         throw new Error(
-          `NativeScript router: this page-router-outlet${named ? ` ('${name}')` : ''} shows a stack of its own, because it is inside a page or the root stack already has an outlet, but it has no routes. ` +
-            'Bind them with [routes], provide them in the component with provideStackRoutes(routes), or give the outlet a name and register its routes with provideRouteSet(name, routes) or declare them in the root routes with outlet: name.',
+          named
+            ? `NativeScript router: this page-router-outlet ('${name}') shows a stack of its own, but it has no routes. ` +
+              'Register them with provideRouteSet(name, routes), declare them in the routes of the page it is in with outlet: name, bind them with [routes], or provide them in the component with provideStackRoutes(routes).'
+            : 'NativeScript router: this page-router-outlet shows a stack of its own, because the root stack already has an outlet and it is not inside a page (or it is in a dialog), but it has no routes. ' +
+              "Bind them with [routes] or provide them in the component with provideStackRoutes(routes). An unnamed outlet without routes inside a page is a frame of that page's stack.",
         );
       }
       this.stack = this.manager.createStack({
@@ -250,7 +268,9 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
       settle();
     }
     if (this.stack) {
-      if (this.ownsStack) {
+      if (this.frameHost) {
+        this.stack.detachChildFrame(this);
+      } else if (this.ownsStack) {
         this.manager.destroyStack(this.stack);
       } else {
         this.stack.detachOutlet(this);
@@ -272,7 +292,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     if (this.current) {
       throw new Error('NativeScript router: cannot activate an already activated outlet.');
     }
-    const entry = stack.activating;
+    const entry = stack.activatingIn(this);
     if (!entry) {
       throw new Error('NativeScript router: the stack did not say which entry is being activated.');
     }
@@ -455,7 +475,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   ): Promise<void> {
     const record = this.records.get(entry);
     // No page: the entry was committed before this outlet existed, or left the stack before its turn.
-    if (!record || !this.requireStack().entries.includes(entry) || this.frame.currentPage === record.page) {
+    if (!record || !this.entries().includes(entry) || this.frame.currentPage === record.page) {
       return;
     }
     const offScreen = this.offScreen();
@@ -469,7 +489,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
         this.frame.replacePage(navigation);
       } else {
         // `replacePage` needs a page the frame already shows.
-        this.frame.navigate({ ...navigation, clearHistory: this.requireStack().entries.length === 1 });
+        this.frame.navigate({ ...navigation, clearHistory: this.entries().length === 1 });
       }
     } else {
       this.frame.navigate(navigation);
@@ -668,11 +688,6 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
   }
 
   /**
-   * Follows the frame after every transition: entries whose page the frame held and no longer holds
-   * were removed natively. Pops the router performed itself find nothing to report, because the
-   * stack has already dropped those entries.
-   */
-  /**
    * The layer for a stack that is not in a page: the dialog's, shared by every outlet of that
    * dialog, or else the window's content.
    */
@@ -730,6 +745,11 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     }
   };
 
+  /**
+   * Follows the frame after every transition: entries whose page the frame held and no longer holds
+   * were removed natively. Pops the router performed itself find nothing to report, because the
+   * stack has already dropped those entries.
+   */
   private readonly onFrameNavigatedTo = () => {
     const stack = this.stack;
     if (this.destroyed || !stack) {
@@ -745,7 +765,7 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
           record.presented = true;
         }
       }
-      const removed = stack.entries.filter((entry) => {
+      const removed = this.entries().filter((entry) => {
         const record = this.records.get(entry);
         return !!record && record.presented && !record.navigating && !held.has(record.page);
       });
@@ -799,7 +819,20 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
 
   private allowsNativePop(): boolean {
     const stack = this.stack;
-    return !stack || this.ngZone.run(() => stack.canNativePop());
+    return !stack || this.entries().length === 0 || this.ngZone.run(() => stack.canNativePop(this));
+  }
+
+  /**
+   * The entries of the frame this outlet shows. None once the page hosting the frame has left its
+   * stack or the frame was replaced, so that what this outlet still holds is never taken for pages of
+   * the stack's own frame.
+   */
+  private entries(): readonly StackEntry[] {
+    const stack = this.stack;
+    if (!stack || (this.frameHost && this.frameHost.childFrame !== this)) {
+      return [];
+    }
+    return stack.entriesIn(this);
   }
 
   private requireStack(): NavigationStack {
