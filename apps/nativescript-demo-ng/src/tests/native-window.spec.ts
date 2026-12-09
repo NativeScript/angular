@@ -17,13 +17,13 @@ import {
   getWindowOfView,
   NATIVE_WINDOW,
   NativeScriptAngularDevApi,
-  NativeScriptWindow,
   NativeWindowHost,
   ɵbindHostToWindow,
 } from '@nativescript/angular';
 import { Color, StackLayout } from '@nativescript/core';
+import type { NativeWindow } from '@nativescript/core';
 
-function fakeWindow(id: string): NativeScriptWindow {
+function fakeWindow(id: string): NativeWindow {
   return {
     id,
     isPrimary: false,
@@ -31,7 +31,7 @@ function fakeWindow(id: string): NativeScriptWindow {
     rootView: null,
     setContent: () => undefined,
     close: () => undefined,
-  };
+  } as unknown as NativeWindow;
 }
 
 @Injectable({ providedIn: 'root' })
