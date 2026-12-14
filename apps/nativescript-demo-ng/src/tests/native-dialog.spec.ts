@@ -236,4 +236,41 @@ describe('native-dialog', () => {
     ref.close();
     await closed;
   }, 10000);
+
+  it('presents the view returned by the host option', async () => {
+    const host = await createHost();
+    const page = new Page();
+    const ref = host.dialog.open(ModalEventsDialogComponent, { viewContainerRef: host.vcRef, host: () => page });
+    await firstValueFrom(ref.afterOpened());
+    expect(topRootModalView()).toBe(page);
+    expect(ref.componentInstance.events).toEqual(['showingModally', 'shownModally']);
+
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
+
+  it('keeps the size of a host that sets its own', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(SizedDialogComponent, {
+      viewContainerRef: host.vcRef,
+      host: () => {
+        const layout = new GridLayout();
+        layout.width = 250;
+        layout.height = 250;
+        return layout;
+      },
+    });
+    await firstValueFrom(ref.afterOpened());
+    const presented = topRootModalView();
+    expect([presented.width, presented.height]).toEqual([250, 250]);
+    if (isIOS) {
+      const size = presented.viewController.preferredContentSize;
+      expect([size.width, size.height]).toEqual([250, 250]);
+    }
+
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
 });
