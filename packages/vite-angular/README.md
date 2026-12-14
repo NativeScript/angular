@@ -26,7 +26,7 @@ export default defineConfig(({ mode }) => angularConfig({ mode }));
 - `typeCheck`: report TypeScript and Angular template type errors (honouring `strictTemplates` and the rest of `angularCompilerOptions`). Defaults to `true`.
   - `ns run` with HMR: an edit with a type error is rejected. The error shows in the terminal and on the device, and the app keeps running the last good code.
   - `vite build` (release builds): type errors fail the build, with each error's file, line and column. The check runs on a worker thread alongside bundling and checks the `fileReplacements` versions of replaced files.
-  - `vite build --watch` (`ns run --no-hmr`): a type error fails that rebuild and no new bundle is written; the watcher keeps running and the next clean save rebuilds.
+  - `vite build --watch` (`ns run --no-hmr`): a type error fails that rebuild and no new bundle is written; the watcher keeps running and the next clean save rebuilds. Saving the tsconfig, a tsconfig it `extends`, or one of the project's declaration files (`.d.ts` files the tsconfig lists or includes, and their `/// <reference path>` targets) also rebuilds, so a fix there clears the error.
   - `NS_VITE_TYPECHECK=off` or `--env.typecheck=off` turns it off for one run (`false` and `disabled` work too); `error` or `true` turns it back on. The CLI flag wins over the variable, which wins over the option. `warn` also turns checking on: there is no warn-only mode.
 
 Set `NS_VITE_ANGULAR_LIVE_RELOAD=0` to turn in-place component updates off; every edit then restarts the app.

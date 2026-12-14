@@ -1,10 +1,12 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   angularBuildTypeCheckPlugin,
   createAngularTypeChecker,
+  typeCheckConfigInputs,
   type AngularTypeCheckResult,
   type AngularTypeCheckRunner,
 } from './build-type-check.js';
@@ -70,7 +72,7 @@ describe('createAngularTypeChecker', () => {
   it('passes a clean project', async () => {
     reset();
     const result = await createAngularTypeChecker()({ tsconfig: tsconfig(), fileReplacements: [] });
-    expect(result).toEqual({ failed: false, diagnostics: '' });
+    expect(result).toMatchObject({ failed: false, diagnostics: '' });
   });
 
   it('reports a TypeScript error with its file and position', async () => {
@@ -108,7 +110,68 @@ describe('createAngularTypeChecker', () => {
     const check = createAngularTypeChecker();
     expect((await check({ tsconfig: tsconfig(), fileReplacements: [] })).failed).toBe(true);
     editMain('{{ missingProperty }}', '{{ title }}');
-    expect(await check({ tsconfig: tsconfig(), fileReplacements: [] })).toEqual({ failed: false, diagnostics: '' });
+    expect(await check({ tsconfig: tsconfig(), fileReplacements: [] })).toMatchObject({
+      failed: false,
+      diagnostics: '',
+    });
+  });
+}, 60_000);
+
+// Outside any node_modules, whose declaration files are never watched.
+function writeWatchFixture() {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'vite-angular-watch-inputs-'));
+  const fixture = {
+    'tsconfig.base.json': JSON.stringify({ compilerOptions: { strict: true, skipLibCheck: true, types: [] } }),
+    'tsconfig.json': JSON.stringify({
+      extends: './tsconfig.base.json',
+      files: ['src/main.ts', 'src/globals.d.ts'],
+      include: ['typings/**/*.d.ts'],
+    }),
+    'src/main.ts': 'export const sdk: number = android.sdk;\n',
+    'src/globals.d.ts': '/// <reference path="../types/android.d.ts" />\n',
+    'types/android.d.ts': 'declare const android: { sdk: number };\n',
+    'typings/extra.d.ts': 'declare const extra: string;\n',
+  };
+  for (const [rel, content] of Object.entries(fixture)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), content);
+  }
+  return { dir, at: (rel: string) => path.join(dir, rel) };
+}
+
+describe('type check watch inputs', () => {
+  let fixture: ReturnType<typeof writeWatchFixture>;
+
+  beforeAll(() => {
+    fixture = writeWatchFixture();
+  });
+
+  afterAll(() => {
+    fs.rmSync(fixture.dir, { recursive: true, force: true });
+  });
+
+  it('lists the tsconfig, its extends chain and the declaration files it includes', () => {
+    expect(typeCheckConfigInputs(fixture.at('tsconfig.json')).sort()).toEqual(
+      [
+        fixture.at('tsconfig.json'),
+        fixture.at('tsconfig.base.json'),
+        fixture.at('src/globals.d.ts'),
+        fixture.at('typings/extra.d.ts'),
+      ].sort(),
+    );
+  });
+
+  it('lists only the tsconfig when it cannot be read', () => {
+    expect(typeCheckConfigInputs(fixture.at('missing/tsconfig.json'))).toEqual([fixture.at('missing/tsconfig.json')]);
+  });
+
+  it('reports the declaration files the program read, reference targets included', async () => {
+    const result = await createAngularTypeChecker()({ tsconfig: fixture.at('tsconfig.json'), fileReplacements: [] });
+    expect(result.failed).toBe(false);
+    expect(result.declarationFiles).toEqual(
+      expect.arrayContaining([fixture.at('src/globals.d.ts'), fixture.at('types/android.d.ts')]),
+    );
+    expect(result.declarationFiles?.some((file) => file.includes('node_modules'))).toBe(false);
   });
 }, 60_000);
 
@@ -128,6 +191,7 @@ describe('angularBuildTypeCheckPlugin', () => {
         throw new Error(message);
       }),
       warn: vi.fn(),
+      addWatchFile: vi.fn(),
     };
   }
 
@@ -197,6 +261,87 @@ describe('angularBuildTypeCheckPlugin', () => {
     await hooks.buildEnd();
     hooks.closeBundle();
     expect(runner.close).toHaveBeenCalledTimes(1);
+  });
+
+  describe('watch inputs', () => {
+    let fixture: ReturnType<typeof writeWatchFixture>;
+
+    beforeAll(() => {
+      fixture = writeWatchFixture();
+    });
+
+    afterAll(() => {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    });
+
+    const watched = (ctx: ReturnType<typeof hookContext>) => ctx.addWatchFile.mock.calls.map(([file]) => file);
+
+    it('watches the tsconfig, its extends parent and its declaration files in watch mode', async () => {
+      const ctx = hookContext(true);
+      const runner = fakeRunner({ failed: false, diagnostics: '' });
+      const hooks = run(
+        angularBuildTypeCheckPlugin({
+          tsconfig: fixture.at('tsconfig.json'),
+          fileReplacements: [],
+          createRunner: () => runner,
+        }),
+        ctx,
+      );
+
+      hooks.buildStart();
+      expect(watched(ctx)).toEqual(
+        expect.arrayContaining([
+          fixture.at('tsconfig.json'),
+          fixture.at('tsconfig.base.json'),
+          fixture.at('src/globals.d.ts'),
+        ]),
+      );
+      expect(watched(ctx)).not.toContain(fixture.at('src/main.ts'));
+    });
+
+    it('watches the declaration files the check read, now and on later builds', async () => {
+      const ctx = hookContext(true);
+      const reference = fixture.at('types/android.d.ts');
+      const runner = fakeRunner({ failed: true, diagnostics: 'x', declarationFiles: [reference] });
+      const hooks = run(
+        angularBuildTypeCheckPlugin({
+          tsconfig: fixture.at('tsconfig.json'),
+          fileReplacements: [],
+          createRunner: () => runner,
+        }),
+        ctx,
+      );
+
+      hooks.buildStart();
+      expect(watched(ctx)).not.toContain(reference);
+      await expect(hooks.buildEnd()).rejects.toThrow();
+      expect(watched(ctx)).toContain(reference);
+
+      ctx.addWatchFile.mockClear();
+      hooks.buildStart();
+      expect(watched(ctx)).toContain(reference);
+    });
+
+    it('watches nothing in a one-off build', async () => {
+      const ctx = hookContext(false);
+      const runner = fakeRunner({
+        failed: false,
+        diagnostics: '',
+        declarationFiles: [fixture.at('types/android.d.ts')],
+      });
+      const hooks = run(
+        angularBuildTypeCheckPlugin({
+          tsconfig: fixture.at('tsconfig.json'),
+          fileReplacements: [],
+          createRunner: () => runner,
+        }),
+        ctx,
+      );
+
+      hooks.buildStart();
+      await hooks.buildEnd();
+      expect(ctx.addWatchFile).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps one runner across watch rebuilds and closes it with the watcher', async () => {
