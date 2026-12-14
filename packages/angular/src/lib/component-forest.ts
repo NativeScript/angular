@@ -10,6 +10,8 @@ export interface ComponentForestNode {
   directives: { instance: object; name: string }[];
   tagName: string;
   nativeElement: View;
+  controlFlowBlock: null;
+  static: false;
 }
 
 interface NgDebugApi {
@@ -92,6 +94,8 @@ function describe(ng: NgDebugApi, view: View, component: object | null): Compone
     directives: ng.getDirectives(view).map((instance) => ({ instance, name: instance.constructor.name })),
     tagName: (view as NgView).nodeName ?? view.typeName,
     nativeElement: view,
+    controlFlowBlock: null,
+    static: false,
   };
 }
 
