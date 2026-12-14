@@ -19,6 +19,7 @@ import {
 import { defer, Observable, Subject } from 'rxjs';
 import { startWith } from 'rxjs/operators';
 import { NSLocationStrategy } from '../../legacy/router/ns-location-strategy';
+import { DIALOG_LAYER, Layer, NavigationManager } from '../../router/core/manager';
 import { ComponentType } from '../../utils/general';
 import { ComponentPortal, TemplatePortal } from '../portal/common';
 import { NativeDialogConfig } from './dialog-config';
@@ -76,6 +77,9 @@ export class NativeDialog implements OnDestroy {
   private _nativeModalType = NativeModalRef;
   private _dialogDataToken = NATIVE_DIALOG_DATA;
   private locationStrategy = inject(NSLocationStrategy);
+  /** Present with the experimental router, which keeps every open dialog as a layer. */
+  private navigation = inject(NavigationManager, { optional: true });
+  private openingLayer: Layer | undefined;
   /**
    * Opens a modal dialog containing the given component.
    * @param component Type of the component to load into the dialog.
@@ -106,10 +110,27 @@ export class NativeDialog implements OnDestroy {
     if (config.id && this.getDialogById(config.id) && (typeof ngDevMode === 'undefined' || ngDevMode)) {
       throw Error(`Dialog with id "${config.id}" exists already. The dialog id must be unique.`);
     }
-    const dialogRef = this._attachDialogContent<T, R>(componentOrTemplateRef, config);
+    const layer = this.navigation?.createLayer();
+    let dialogRef: NativeDialogRef<T, R>;
+    this.openingLayer = layer;
+    try {
+      dialogRef = this._attachDialogContent<T, R>(componentOrTemplateRef, config);
+    } catch (error) {
+      if (layer) {
+        this.navigation?.removeLayer(layer);
+      }
+      throw error;
+    } finally {
+      this.openingLayer = undefined;
+    }
 
     this.openDialogs.push(dialogRef);
-    dialogRef.afterClosed().subscribe(() => this._removeOpenDialog(dialogRef));
+    dialogRef.afterClosed().subscribe(() => {
+      this._removeOpenDialog(dialogRef);
+      if (layer) {
+        this.navigation?.removeLayer(layer);
+      }
+    });
     this.afterOpened.next(dialogRef);
 
     // Notify the dialog container that the content has been attached.
@@ -195,6 +216,9 @@ export class NativeDialog implements OnDestroy {
       { provide: this._dialogDataToken, useValue: config.data },
       { provide: this._dialogRefConstructor, useValue: dialogRef },
     ];
+    if (this.openingLayer) {
+      providers.push({ provide: DIALOG_LAYER, useValue: this.openingLayer });
+    }
 
     return Injector.create({ parent: userInjector || this._injector, providers });
   }

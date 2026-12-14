@@ -6,8 +6,8 @@
     "@nativescript/core": "file:../../node_modules/@nativescript/core"
   },
   "devDependencies": {
-    "@nativescript/android": "~9.0.0",
-    "@nativescript/ios": "~9.0.0",
+    "@nativescript/android": "9.1.3-next.2026-12-07-47752217803",
+    "@nativescript/ios": "9.1.2-next.2026-12-08-48168571405",
     "@nativescript/tailwind": "^2.1.0",
     "@nativescript/unit-test-runner": "^4.0.0",
     "@nativescript/visionos": "~9.0.0"

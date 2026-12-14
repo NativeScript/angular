@@ -42,7 +42,6 @@ export * from './file-system';
 export * from './nativescript-common.module';
 export * from './loading.service';
 export * from './detached-loader-utils';
-// export * from './router/router.module';
 export {
   AppLaunchView,
   AppRunOptions,
@@ -71,6 +70,7 @@ export * from './forms';
 export * from './animations';
 export * from './http';
 export * from './legacy';
+export * from './router';
 export { NativeScriptDebug as ɵNativeScriptAngularDebug } from './trace';
 export * from './nativescript-ng-zone';
 export * from './private-exports';

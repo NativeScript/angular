@@ -1,4 +1,14 @@
-import { ApplicationRef, ComponentRef, Injectable, Injector, NgModuleRef, NgZone, Type, ViewContainerRef } from '@angular/core';
+import {
+  ApplicationRef,
+  ComponentRef,
+  inject,
+  Injectable,
+  Injector,
+  NgModuleRef,
+  NgZone,
+  Type,
+  ViewContainerRef,
+} from '@angular/core';
 import { Application, ContentView, Frame, ShowModalOptions, View, ViewBase } from '@nativescript/core';
 import { Subject } from 'rxjs';
 import { AppHostAsyncView, AppHostView } from '../../app-host-view';
@@ -6,6 +16,7 @@ import { ComponentPortal } from '../../cdk/portal/common';
 import { NativeScriptDomPortalOutlet } from '../../cdk/portal/nsdom-portal-outlet';
 import { didModalOpen, once } from '../../utils/general';
 import { NgViewRef } from '../../view-refs';
+import { DIALOG_LAYER, Layer, NavigationManager } from '../../router/core/manager';
 import { NSLocationStrategy } from '../router/ns-location-strategy';
 
 export type BaseShowModalOptions = Pick<ShowModalOptions, Exclude<keyof ShowModalOptions, 'closeCallback' | 'context'>>;
@@ -37,7 +48,10 @@ export interface ShowDialogOptions extends ModalDialogOptions {
 }
 
 export class ModalDialogParams {
-  constructor(public context: any = {}, public closeCallback: (...args) => any) {}
+  constructor(
+    public context: any = {},
+    public closeCallback: (...args) => any,
+  ) {}
 }
 
 @Injectable()
@@ -49,8 +63,15 @@ export class ModalDialogService {
    */
   openedModalParams: Array<ModalDialogParams>;
   _closed$: Subject<ModalDialogParams>;
+  /** Present with the experimental router, which keeps every open dialog as a layer. */
+  private readonly navigation = inject(NavigationManager, { optional: true });
 
-  constructor(private location: NSLocationStrategy, private zone: NgZone, private appRef: ApplicationRef, private defaultInjector: Injector) {}
+  constructor(
+    private location: NSLocationStrategy,
+    private zone: NgZone,
+    private appRef: ApplicationRef,
+    private defaultInjector: Injector,
+  ) {}
 
   /**
    * Emits anytime a modal is closed with the ModalDialogParams which were injected into the component which is now closing.
@@ -117,8 +138,12 @@ export class ModalDialogService {
   private _showDialog(options: ShowDialogOptions): void {
     let componentViewRef: NgViewRef<unknown>;
     let portalOutlet: NativeScriptDomPortalOutlet;
+    const layer = this.navigation?.createLayer();
 
     const closeCallback = once(async (...args) => {
+      if (layer) {
+        this.navigation?.removeLayer(layer);
+      }
       options.doneCallback.apply(undefined, args);
       if (componentViewRef) {
         componentViewRef.firstNativeLikeView.closeModal();
@@ -142,7 +167,10 @@ export class ModalDialogService {
     this.openedModalParams.push(modalParams);
 
     const childInjector = Injector.create({
-      providers: [{ provide: ModalDialogParams, useValue: modalParams }],
+      providers: [
+        { provide: ModalDialogParams, useValue: modalParams },
+        ...(layer ? [{ provide: DIALOG_LAYER, useValue: layer }] : []),
+      ],
       parent: options.injector,
     });
     this.zone.run(() => {
@@ -165,7 +193,7 @@ export class ModalDialogService {
       const modalView = componentViewRef.firstNativeLikeView;
       options.parentView.showModal(modalView, { ...options, closeCallback });
       if (!didModalOpen(options.parentView as View, modalView)) {
-        this._handleFailedOpen(modalParams, portalOutlet);
+        this._handleFailedOpen(modalParams, portalOutlet, layer);
       }
     });
   }
@@ -175,13 +203,22 @@ export class ModalDialogService {
    * failed to actually present it. Without this the modal navigation stack stays incremented
    * (blocking further navigation) and the attached view/loader leak on the `ApplicationRef`.
    */
-  private _handleFailedOpen(modalParams: ModalDialogParams, portalOutlet?: NativeScriptDomPortalOutlet): never {
+  private _handleFailedOpen(
+    modalParams: ModalDialogParams,
+    portalOutlet?: NativeScriptDomPortalOutlet,
+    layer?: Layer,
+  ): never {
+    if (layer) {
+      this.navigation?.removeLayer(layer);
+    }
     const index = this.openedModalParams?.indexOf(modalParams) ?? -1;
     if (index > -1) {
       this.openedModalParams.splice(index, 1);
     }
     this.location?._closeModalNavigation();
     portalOutlet?.dispose();
-    throw new Error('Failed to open dialog: the modal view could not be presented. This usually happens when another modal is already being presented.');
+    throw new Error(
+      'Failed to open dialog: the modal view could not be presented. This usually happens when another modal is already being presented.',
+    );
   }
 }
