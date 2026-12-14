@@ -92,6 +92,7 @@ export class FrameDialogComponent implements AfterViewInit {
   template: `<GridLayout>
     <Label text="dialog host"></Label>
     <ng-template #dialogTemplate><Label text="template dialog content"></Label></ng-template>
+    <ng-template #contextTemplate let-data let-extra="extra"><Label [text]="data + ':' + extra"></Label></ng-template>
   </GridLayout>`,
   imports: [NativeScriptCommonModule],
   schemas: [NO_ERRORS_SCHEMA],
@@ -100,6 +101,7 @@ export class DialogHostComponent {
   dialog = inject(NativeDialogService);
   vcRef = inject(ViewContainerRef);
   @ViewChild('dialogTemplate', { static: true }) dialogTemplate: TemplateRef<unknown>;
+  @ViewChild('contextTemplate', { static: true }) contextTemplate: TemplateRef<unknown>;
 }
 
 describe('native-dialog', () => {
@@ -202,6 +204,7 @@ describe('native-dialog', () => {
     const next = ref.componentInstance.replaceRoot();
     expect(next.isLoaded).toBe(true);
     expect(topRootModalView()).toBe(presented);
+    expect(ref['_nativeModalRef'].modalViewRef.firstNativeLikeView).toBe(next);
 
     const closed = firstValueFrom(ref.afterClosed());
     ref.close();
@@ -268,6 +271,39 @@ describe('native-dialog', () => {
       const size = presented.viewController.preferredContentSize;
       expect([size.width, size.height]).toEqual([250, 250]);
     }
+
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
+
+  it('exposes componentRef for component dialogs and null for template dialogs', async () => {
+    const host = await createHost();
+    const componentDialog = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef });
+    await firstValueFrom(componentDialog.afterOpened());
+    expect(componentDialog.componentRef.instance).toBe(componentDialog.componentInstance);
+    let closed = firstValueFrom(componentDialog.afterClosed());
+    componentDialog.close();
+    await closed;
+
+    const templateDialog = host.dialog.open(host.dialogTemplate, { viewContainerRef: host.vcRef });
+    await firstValueFrom(templateDialog.afterOpened());
+    expect(templateDialog.componentRef).toBeNull();
+    closed = firstValueFrom(templateDialog.afterClosed());
+    templateDialog.close();
+    await closed;
+  }, 15000);
+
+  it('merges templateContext into the template context', async () => {
+    const host = await createHost();
+    const ref = host.dialog.open(host.contextTemplate, {
+      viewContainerRef: host.vcRef,
+      data: 'data',
+      templateContext: () => ({ extra: 'extra' }),
+    });
+    await firstValueFrom(ref.afterOpened());
+    const label = (topRootModalView() as LayoutBase).getChildAt(0) as Label;
+    expect(label.text).toBe('data:extra');
 
     const closed = firstValueFrom(ref.afterClosed());
     ref.close();

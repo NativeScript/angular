@@ -1,3 +1,4 @@
+import { ComponentRef } from '@angular/core';
 import { Observable, Subject } from 'rxjs';
 import { filter, take } from 'rxjs/operators';
 import { NativeModalRef } from './native-modal-ref';
@@ -23,6 +24,9 @@ export const enum NativeDialogState {
 export class NativeDialogRef<T, R = any> {
   /** The instance of component opened into the dialog. */
   componentInstance: T;
+
+  /** The component opened into the dialog; null when the dialog is opened with a `TemplateRef`. */
+  componentRef: ComponentRef<T> | null = null;
 
   /** Whether the user is allowed to close the dialog. */
   disableClose: boolean | undefined; //= this._containerInstance._config.disableClose;
@@ -79,6 +83,7 @@ export class NativeDialogRef<T, R = any> {
 
       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
       this.componentInstance = null!;
+      this.componentRef = null;
       _nativeModalRef.dispose();
     });
   }

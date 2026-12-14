@@ -12,6 +12,7 @@ import { Subject } from 'rxjs';
 import { AppHostAsyncView, AppHostView } from '../../app-host-view';
 import { NSLocationStrategy } from '../../legacy/router/ns-location-strategy';
 import { didModalOpen, once } from '../../utils/general';
+import { NgViewRef } from '../../view-refs';
 import { getDefaultRootView, NATIVE_WINDOW } from '../../window';
 import { DetachedLoader } from '../detached-loader';
 import { ComponentPortal, TemplatePortal } from '../portal/common';
@@ -31,6 +32,16 @@ export class NativeModalRef {
    * outlives the content's root view, which Angular may replace in place (`ɵɵreplaceMetadata`).
    */
   modalView: View;
+
+  /**
+   * The attached dialog content. Created on each access, so its views are the current ones even
+   * after HMR replaced the content's root view.
+   */
+  get modalViewRef(): NgViewRef<any> {
+    return this._contentRef ? new NgViewRef(this._contentRef) : undefined;
+  }
+
+  private _contentRef: ComponentRef<unknown> | EmbeddedViewRef<unknown> | undefined;
 
   private _closeCallback: () => void;
   private _isDismissed = false;
@@ -91,6 +102,7 @@ export class NativeModalRef {
     const targetView = this._createHost();
     this.portalOutlet = new NativeScriptDomPortalOutlet(targetView, this._injector.get(ApplicationRef), this._injector);
     const templateRef = this.portalOutlet.attach(portal);
+    this._contentRef = templateRef;
 
     this._showModal(targetView);
     return templateRef;
@@ -102,6 +114,7 @@ export class NativeModalRef {
     const targetView = this._createHost();
     this.portalOutlet = new NativeScriptDomPortalOutlet(targetView, this._injector.get(ApplicationRef), this._injector);
     const componentRef = this.portalOutlet.attach(portal);
+    this._contentRef = componentRef;
     componentRef.changeDetectorRef.detectChanges();
     // Dialogs opened from this component present from the host, which owns the
     // viewController (iOS) / dialog fragment (Android).

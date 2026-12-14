@@ -59,6 +59,12 @@ export class NativeDialogConfig<D = any> {
   nativeOptions?: NativeShowModalOptions = {};
 
   /**
+   * Context for a template opened as the dialog, merged over the default `$implicit` (the dialog
+   * data) and `dialogRef`. Does nothing for component dialogs.
+   */
+  templateContext?: Record<string, any> | (() => Record<string, any>);
+
+  /**
    * Creates the view that is presented as the modal, with the dialog content rendered inside it.
    * Defaults to a `GridLayout`. Return a `Page` to give the modal its own view controller on iOS,
    * or any layout to style or position the content.
