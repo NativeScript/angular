@@ -121,6 +121,7 @@ function componentStyleTag(rootModuleId: string | number, componentId: string): 
   return `${rootModuleId}:${componentId.replace(ATTR_SANITIZER, '_')}`;
 }
 
+@Injectable()
 export class NativeScriptRendererFactory implements RendererFactory2, OnDestroy {
   private componentRenderers = new Map<string, Renderer2>();
   private defaultRenderer: Renderer2;
