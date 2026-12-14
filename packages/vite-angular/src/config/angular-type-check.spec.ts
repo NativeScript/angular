@@ -5,11 +5,16 @@ vi.mock('@analogjs/vite-plugin-angular', () => ({
   default: vi.fn(() => []),
 }));
 
-vi.mock('@nativescript/vite/framework', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nativescript/vite/framework')>()),
-  getCliFlags: vi.fn(() => ({})),
-  baseConfig: vi.fn(() => ({})),
-}));
+vi.mock('@nativescript/vite/framework', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@nativescript/vite/framework')>();
+  return {
+    ...actual,
+    getCliFlags: vi.fn(() => ({})),
+    baseConfig: vi.fn(() => ({})),
+    // The real resolver reads NS_VITE_TYPECHECK; its CLI flags are cached, so tests stub the result instead.
+    resolveTypeCheckMode: vi.fn(actual.resolveTypeCheckMode),
+  };
+});
 
 vi.mock('./build-type-check.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./build-type-check.js')>();
@@ -19,7 +24,7 @@ vi.mock('./build-type-check.js', async (importOriginal) => {
 import { angularConfig } from './angular-config.js';
 import { angularBuildTypeCheckPlugin } from './build-type-check.js';
 import angular from '@analogjs/vite-plugin-angular';
-import { getCliFlags } from '@nativescript/vite/framework';
+import { getCliFlags, resolveTypeCheckMode } from '@nativescript/vite/framework';
 
 const angularPluginFactory = vi.mocked(angular);
 
@@ -83,23 +88,21 @@ describe('angularConfig type checking', () => {
     expect(analogDisableTypeChecking({ mode: 'development', typeCheck: false })).toBe(true);
   });
 
-  it.each(['typecheck', 'type-check', 'typeCheck'])('turns off with --env.%s=false', (flag) => {
-    vi.mocked(getCliFlags).mockImplementation(() => ({ hmr: true, [flag]: 'false' }));
-    expect(analogDisableTypeChecking({ mode: 'development' })).toBe(true);
-  });
-
-  it('lets the environment override the option and the CLI flag override both', () => {
+  it('lets the environment override the option', () => {
     hmr();
     vi.stubEnv('NS_VITE_TYPECHECK', 'error');
     expect(analogDisableTypeChecking({ mode: 'development', typeCheck: false })).toBe(false);
-
     vi.stubEnv('NS_VITE_TYPECHECK', 'off');
-    vi.mocked(getCliFlags).mockImplementation(() => ({ hmr: true, typecheck: 'error' }));
-    expect(analogDisableTypeChecking({ mode: 'development' })).toBe(false);
+    expect(analogDisableTypeChecking({ mode: 'development', typeCheck: true })).toBe(true);
+  });
 
-    vi.stubEnv('NS_VITE_TYPECHECK', 'error');
-    vi.mocked(getCliFlags).mockImplementation(() => ({ hmr: true, typecheck: 'off' }));
-    expect(analogDisableTypeChecking({ mode: 'development' })).toBe(true);
+  it('resolves the option with @nativescript/vite, CLI flags included', () => {
+    hmr();
+    const resolve = vi.mocked(resolveTypeCheckMode);
+    resolve.mockClear();
+    resolve.mockReturnValueOnce('off');
+    expect(analogDisableTypeChecking({ mode: 'development', typeCheck: 'warn' })).toBe(true);
+    expect(resolve).toHaveBeenCalledWith('warn');
   });
 });
 
@@ -129,20 +132,28 @@ describe('angularConfig build type check', () => {
     expect(buildTypeCheckPlugins({ mode: 'production' })).toHaveLength(0);
     vi.unstubAllEnvs();
 
-    vi.mocked(getCliFlags).mockImplementation(() => ({ typecheck: 'false' }));
+    vi.mocked(resolveTypeCheckMode).mockReturnValueOnce('off');
     expect(buildTypeCheckPlugins({ mode: 'production' })).toHaveLength(0);
   });
 
-  it('fails the build on type errors, warn included', () => {
+  it('fails the build on type errors by default; warn reports without failing', () => {
     const factory = vi.mocked(angularBuildTypeCheckPlugin);
-    for (const value of [undefined, 'warn']) {
+    for (const [env, failOnError] of [
+      [undefined, true],
+      ['error', true],
+      ['warn', false],
+    ] as const) {
       vi.unstubAllEnvs();
-      if (value) vi.stubEnv('NS_VITE_TYPECHECK', value);
+      if (env) vi.stubEnv('NS_VITE_TYPECHECK', env);
       factory.mockClear();
       angularConfig({ mode: 'production' });
       expect(factory).toHaveBeenCalledTimes(1);
-      expect(factory.mock.calls[0][0].failOnError ?? true).toBe(true);
+      expect(factory.mock.calls[0][0].failOnError).toBe(failOnError);
     }
+    vi.unstubAllEnvs();
+    factory.mockClear();
+    angularConfig({ mode: 'production', typeCheck: 'warn' });
+    expect(factory.mock.calls[0][0].failOnError).toBe(false);
   });
 
   it('checks with the file replacements resolved against the workspace root', () => {
