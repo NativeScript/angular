@@ -73,6 +73,8 @@ The re-run calls `platform` again when the platform was disposed, but not `initi
 
 State to keep across the reboot (the current route, open dialogs, caches) is read before `dispose()`, through `on('beforeDispose')` and the injectors returned by `getApplications()` / `getWindows()`, and restored on `on('bootstrapped')`, for each window. That logic belongs to the integration, not to `@nativescript/angular`.
 
+Open dialogs are listed by `NativeDialog.openDialogs` in a window's injector. Each `NativeDialogRef` has the `componentInstance` it shows and the `config` it was opened with, enough to open the same component again in the next run (without the `viewContainerRef` and `injector`, which belong to the disposed run).
+
 Keep that state until a run bootstraps successfully. After a failed bootstrap the run is still registered, so the next edit's `dispose()` raises `beforeDispose` again, but `getApplications()` is empty: an integration that reads its state there would replace the last good state with nothing.
 
 Component template and style updates through Angular's own `ɵɵreplaceMetadata` need none of this: they patch the running views. Any other change, a component's class included, needs the reboot.
