@@ -161,15 +161,17 @@ export class NativeDialog implements OnDestroy {
 
     if (componentOrTemplateRef instanceof TemplateRef) {
       const injector = this._createInjector<T>(config, dialogRef);
-      nativeModalRef.attachTemplatePortal(
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        new TemplatePortal<T>(componentOrTemplateRef, null!, <any>{ $implicit: config.data, dialogRef }, injector),
-      );
+      const templateContext =
+        typeof config.templateContext === 'function' ? config.templateContext() : config.templateContext;
+      const context = { $implicit: config.data, dialogRef, ...templateContext };
+      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+      nativeModalRef.attachTemplatePortal(new TemplatePortal<T>(componentOrTemplateRef, null!, <any>context, injector));
     } else {
       const injector = this._createInjector<T>(config, dialogRef);
       const contentRef = nativeModalRef.attachComponentPortal<T>(
         new ComponentPortal(componentOrTemplateRef, config.viewContainerRef, injector, null, config.bindings),
       );
+      dialogRef.componentRef = contentRef;
       dialogRef.componentInstance = contentRef.instance;
     }
 

@@ -58,5 +58,23 @@ export class NativeDialogConfig<D = any> {
 
   nativeOptions?: NativeShowModalOptions = {};
 
+  /**
+   * Context for a template opened as the dialog, merged over the default `$implicit` (the dialog
+   * data) and `dialogRef`. Does nothing for component dialogs.
+   */
+  templateContext?: Record<string, any> | (() => Record<string, any>);
+
+  /**
+   * Creates the view that is presented as the modal, with the dialog content rendered inside it.
+   * Defaults to a `GridLayout`. Return a `Page` to give the modal its own view controller on iOS,
+   * or any layout to style or position the content.
+   *
+   * Called once per dialog; returning nothing uses the default. It must return a new view that
+   * Angular doesn't render: a view from a template can be replaced by HMR while it is presented.
+   * A `ContentView` (and so a `Page`) holds a single root view, so the content must then have
+   * exactly one.
+   */
+  host?: () => View | null | undefined;
+
   // TODO(jelbourn): add configuration for lifecycle hooks, ARIA labelling.
 }

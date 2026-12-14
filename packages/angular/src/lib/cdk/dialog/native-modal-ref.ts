@@ -7,7 +7,7 @@ import {
   Optional,
   ViewContainerRef,
 } from '@angular/core';
-import { ContentView, Frame, View } from '@nativescript/core';
+import { ContentView, EventData, Frame, GridLayout, ProxyViewContainer, View } from '@nativescript/core';
 import { Subject } from 'rxjs';
 import { AppHostAsyncView, AppHostView } from '../../app-host-view';
 import { NSLocationStrategy } from '../../legacy/router/ns-location-strategy';
@@ -27,31 +27,45 @@ export class NativeModalRef {
   parentView: View;
   portalOutlet: NativeScriptDomPortalOutlet;
   detachedLoaderRef: ComponentRef<DetachedLoader>;
-  modalViewRef: NgViewRef<any>;
+  /**
+   * The view presented with `showModal`: a container the dialog content is rendered into. It
+   * outlives the content's root view, which Angular may replace in place (`ɵɵreplaceMetadata`).
+   */
+  modalView: View;
+
+  /**
+   * The attached dialog content. Created on each access, so its views are the current ones even
+   * after HMR replaced the content's root view.
+   */
+  get modalViewRef(): NgViewRef<any> {
+    return this._contentRef ? new NgViewRef(this._contentRef) : undefined;
+  }
+
+  private _contentRef: ComponentRef<unknown> | EmbeddedViewRef<unknown> | undefined;
 
   private _closeCallback: () => void;
   private _isDismissed = false;
 
   constructor(
-    private _config: NativeDialogConfig,
+    readonly config: NativeDialogConfig,
     private _injector: Injector,
     @Optional() private location?: NSLocationStrategy,
   ) {
     const windowRoot = getDefaultRootView(this._injector.get(NATIVE_WINDOW, null));
     const nativeElement =
-      this._config.renderIn === 'root'
+      this.config.renderIn === 'root'
         ? windowRoot
-        : this._config.renderIn === 'viewContainerRef'
-          ? this._config.viewContainerRef?.element.nativeElement
-          : this._config.renderIn;
+        : this.config.renderIn === 'viewContainerRef'
+          ? this.config.viewContainerRef?.element.nativeElement
+          : this.config.renderIn;
     let parentView = nativeElement || windowRoot;
 
     if ((parentView instanceof AppHostView || parentView instanceof AppHostAsyncView) && parentView.ngAppRoot) {
       parentView = parentView.ngAppRoot;
     }
 
-    // _ngDialogRoot is the first child of the previously detached proxy.
-    // It should have 'viewController' (iOS) or '_dialogFragment' (Android) available for
+    // _ngDialogRoot, set on a dialog component's host element, is the view that dialog was
+    // presented with. It should have 'viewController' (iOS) or '_dialogFragment' (Android) available for
     // presenting future modal views.
     while (parentView._modal || parentView._ngDialogRoot) {
       parentView = parentView._modal || parentView._ngDialogRoot;
@@ -61,7 +75,7 @@ export class NativeModalRef {
     this._closeCallback = once(() => {
       this.stateChanged.next({ state: 'closing' });
       if (!this._isDismissed) {
-        this.modalViewRef.firstNativeLikeView?.closeModal();
+        this.modalView?.closeModal();
       }
     });
   }
@@ -73,7 +87,7 @@ export class NativeModalRef {
       const appRef = this._injector.get(ApplicationRef);
       this.detachedLoaderRef = createComponent(DetachedLoader, {
         environmentInjector: appRef.injector,
-        elementInjector: this._config.injector || this._config.viewContainerRef?.injector || this._injector,
+        elementInjector: this.config.injector || this.config.viewContainerRef?.injector || this._injector,
       });
       appRef.attachView(this.detachedLoaderRef.hostView);
     }
@@ -82,55 +96,86 @@ export class NativeModalRef {
 
   attachTemplatePortal<T>(portal: TemplatePortal<T>): EmbeddedViewRef<T> {
     this.startModalNavigation();
-    const vcRef = portal.viewContainerRef || this._config.viewContainerRef;
+    const vcRef = portal.viewContainerRef || this.config.viewContainerRef;
     this._generateDetachedContainer(vcRef);
     portal.viewContainerRef = this.detachedLoaderRef.instance.vc;
-    const targetView = new ContentView();
+    const targetView = this._createHost();
     this.portalOutlet = new NativeScriptDomPortalOutlet(targetView, this._injector.get(ApplicationRef), this._injector);
     const templateRef = this.portalOutlet.attach(portal);
-    this.modalViewRef = new NgViewRef(templateRef);
-    this.modalViewRef.firstNativeLikeView['__ng_modal_id__'] = this._id;
-    // if we don't detach the view from its parent, ios gets mad
-    this.modalViewRef.detachNativeLikeView();
+    this._contentRef = templateRef;
 
-    this._showModal(this.modalViewRef.firstNativeLikeView);
-    //   if (this.modalView !== templateRef.rootNodes[0]) {
-    //     componentRef.location.nativeElement._ngDialogRoot = this.modalView;
-    //   }
+    this._showModal(targetView);
     return templateRef;
   }
 
   attachComponentPortal<T>(portal: ComponentPortal<T>): ComponentRef<T> {
     this.startModalNavigation();
 
-    const targetView = new ContentView();
+    const targetView = this._createHost();
     this.portalOutlet = new NativeScriptDomPortalOutlet(targetView, this._injector.get(ApplicationRef), this._injector);
     const componentRef = this.portalOutlet.attach(portal);
+    this._contentRef = componentRef;
     componentRef.changeDetectorRef.detectChanges();
-    this.modalViewRef = new NgViewRef(componentRef);
-    if (this.modalViewRef.firstNativeLikeView !== this.modalViewRef.view) {
-      (<any>this.modalViewRef.view)._ngDialogRoot = this.modalViewRef.firstNativeLikeView;
-    }
-    this.modalViewRef.firstNativeLikeView['__ng_modal_id__'] = this._id;
-    // if we don't detach the view from its parent, ios gets mad
-    this.modalViewRef.detachNativeLikeView();
+    // Dialogs opened from this component present from the host, which owns the
+    // viewController (iOS) / dialog fragment (Android).
+    componentRef.location.nativeElement._ngDialogRoot = targetView;
 
-    this._showModal(this.modalViewRef.firstNativeLikeView);
+    this._showModal(targetView);
     return componentRef;
+  }
+
+  private _createHost(): View {
+    const host = this.config.host?.() ?? new GridLayout();
+    if (host.parent && (typeof ngDevMode === 'undefined' || ngDevMode)) {
+      throw Error('NativeDialogConfig.host must return a new view without a parent: it is presented as the modal.');
+    }
+    return host;
   }
 
   _startExitAnimation() {
     this._closeCallback();
   }
 
+  /**
+   * Core reads some presentation state from the presented view only, so the host takes the content
+   * root's numeric size when it has none of its own (the iOS form sheet size) and re-raises the
+   * modal events and Android's dialog back press on the content roots, where templates bind them.
+   * The roots are read from the host each time: HMR can replace them while the dialog is open.
+   */
   private _showModal(modalView: View): void {
+    this.modalView = modalView;
+    modalView['__ng_modal_id__'] = this._id;
+    // Registered before showModal so it runs ahead of core's own loaded handler, once the root's
+    // CSS has been applied. Percentages stay on the root: they resolve against the same space.
+    modalView.once(View.loadedEvent, () => {
+      const roots = getContentRoots(modalView);
+      const root = roots.length === 1 ? roots[0] : null;
+      if (root && typeof root.width === 'number' && modalView.width === 'auto') {
+        modalView.width = root.width;
+      }
+      if (root && typeof root.height === 'number' && modalView.height === 'auto') {
+        modalView.height = root.height;
+      }
+    });
+    const forward = (args: EventData & { cancel?: boolean }) => {
+      for (const root of getContentRoots(modalView)) {
+        const forwarded = { ...args, object: root };
+        root.notify(forwarded);
+        if (forwarded.cancel) {
+          args.cancel = true;
+        }
+      }
+    };
+    for (const eventName of [View.showingModallyEvent, View.shownModallyEvent, 'activityBackPressed']) {
+      modalView.on(eventName, forward);
+    }
     modalView.once(View.shownModallyEvent, () => this.stateChanged.next({ state: 'opened' }));
-    const userOptions = this._config.nativeOptions || {};
+    const userOptions = this.config.nativeOptions || {};
     this.parentView.showModal(modalView, {
       context: null,
       ...userOptions,
       closeCallback: () => this._onDismissed(),
-      cancelable: !this._config.disableClose,
+      cancelable: !this.config.disableClose,
     });
     if (!didModalOpen(this.parentView, modalView)) {
       this._handleFailedOpen();
@@ -152,7 +197,7 @@ export class NativeModalRef {
 
     // Core tears the view down right after this callback returns, so the listener has to be
     // attached synchronously, before any await.
-    const modalView = this.modalViewRef?.firstNativeLikeView;
+    const modalView = this.modalView;
     const whenUnloaded = modalView?.isLoaded
       ? new Promise<void>((resolve) => modalView.once(View.unloadedEvent, () => resolve()))
       : Promise.resolve();
@@ -188,4 +233,30 @@ export class NativeModalRef {
 
     this.location?._beginModalNavigation(frame);
   }
+}
+
+/** The dialog content's root views inside `host`, with component hosts (ProxyViewContainer) flattened. */
+function getContentRoots(host: View): View[] {
+  const roots: View[] = [];
+  const visit = (view: View) => {
+    if (view instanceof ProxyViewContainer) {
+      view.eachChildView((child) => {
+        visit(child);
+        return true;
+      });
+    } else {
+      roots.push(view);
+    }
+  };
+  if (host instanceof ContentView) {
+    if (host.content) {
+      visit(host.content);
+    }
+  } else {
+    host.eachChildView((child) => {
+      visit(child);
+      return true;
+    });
+  }
+  return roots;
 }
