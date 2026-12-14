@@ -18,8 +18,17 @@ import {
 import { DOCUMENT, LocationChangeListener, LocationStrategy, PlatformLocation } from '@angular/common';
 import { NativeScriptPlatformRefProxy } from './platform-ref';
 import { AppHostView } from './app-host-view';
-import { Color, GridLayout } from '@nativescript/core';
-import { defaultPageFactory, ENABLE_REUSABE_VIEWS, PAGE_FACTORY, WRAP_CD_IN_TRANSACTION } from './tokens';
+import { Color, GridLayout, View } from '@nativescript/core';
+import {
+  APP_ROOT_VIEW,
+  defaultPageFactory,
+  ENABLE_REUSABE_VIEWS,
+  PAGE_FACTORY,
+  WRAP_CD_IN_TRANSACTION,
+} from './tokens';
+import { bootstrapComponent } from './bootstrap-component';
+import type { NativeWindow } from '@nativescript/core';
+import { NATIVE_WINDOW } from './window';
 import { AppLaunchView } from './application';
 import { NATIVESCRIPT_MODULE_PROVIDERS, NATIVESCRIPT_MODULE_STATIC_PROVIDERS } from './nativescript';
 
@@ -170,6 +179,15 @@ export const COMMON_PROVIDERS: StaticProvider[] = [
 export const platformNativeScript = createPlatformFactory(platformCore, 'nativescriptDynamic', COMMON_PROVIDERS);
 export interface BootstrapContext {
   platformRef?: PlatformRef;
+  /**
+   * The window the application renders in. Set on the context `runNativeScriptAngularApp`
+   * hands to its `window` callback; provided to the application as `NATIVE_WINDOW`.
+   */
+  window?: NativeWindow | null;
+  /** The view the root component is bootstrapped into. Becomes the application's `APP_ROOT_VIEW`. */
+  host?: View;
+  /** Directives applied to the root component's host. */
+  directives?: Type<unknown>[];
 }
 
 export interface NativeScriptApplicationConfig extends ApplicationConfig {
@@ -187,6 +205,13 @@ function createProvidersConfig(options?: NativeScriptApplicationConfig, context?
   if (options?.ios?.wrapChangeDetectionInTransaction) {
     nsProviders.push({ provide: WRAP_CD_IN_TRANSACTION, useValue: true });
   }
+  const contextProviders: StaticProvider[] = [];
+  if (context?.host) {
+    contextProviders.push({ provide: APP_ROOT_VIEW, useValue: context.host });
+  }
+  if (context?.window) {
+    contextProviders.push({ provide: NATIVE_WINDOW, useValue: context.window });
+  }
   return {
     platformRef: context?.platformRef,
     appProviders: [
@@ -194,6 +219,7 @@ function createProvidersConfig(options?: NativeScriptApplicationConfig, context?
       ...NATIVESCRIPT_MODULE_PROVIDERS,
       ...nsProviders,
       ...(options?.providers ?? []),
+      ...contextProviders,
     ],
     platformProviders: context?.platformRef ? [] : COMMON_PROVIDERS,
   };
@@ -204,6 +230,12 @@ export function bootstrapApplication(
   options?: NativeScriptApplicationConfig,
   context?: BootstrapContext,
 ) {
+  if (context?.host) {
+    return ɵinternalCreateApplication(createProvidersConfig(options, context)).then((appRef) => {
+      bootstrapComponent(appRef, rootComponent, { hostElement: context.host, directives: context.directives });
+      return appRef;
+    });
+  }
   return ɵinternalCreateApplication({
     rootComponent: rootComponent,
     ...createProvidersConfig(options, context),

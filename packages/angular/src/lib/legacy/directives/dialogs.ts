@@ -1,11 +1,21 @@
-import { ApplicationRef, ComponentRef, Injectable, Injector, NgModuleRef, NgZone, Type, ViewContainerRef } from '@angular/core';
-import { Application, ContentView, Frame, ShowModalOptions, View, ViewBase } from '@nativescript/core';
+import {
+  ApplicationRef,
+  ComponentRef,
+  Injectable,
+  Injector,
+  NgModuleRef,
+  NgZone,
+  Type,
+  ViewContainerRef,
+} from '@angular/core';
+import { ContentView, Frame, ShowModalOptions, View, ViewBase } from '@nativescript/core';
 import { Subject } from 'rxjs';
 import { AppHostAsyncView, AppHostView } from '../../app-host-view';
 import { ComponentPortal } from '../../cdk/portal/common';
 import { NativeScriptDomPortalOutlet } from '../../cdk/portal/nsdom-portal-outlet';
 import { didModalOpen, once } from '../../utils/general';
 import { NgViewRef } from '../../view-refs';
+import { getDefaultRootView, NATIVE_WINDOW } from '../../window';
 import { NSLocationStrategy } from '../router/ns-location-strategy';
 
 export type BaseShowModalOptions = Pick<ShowModalOptions, Exclude<keyof ShowModalOptions, 'closeCallback' | 'context'>>;
@@ -37,7 +47,10 @@ export interface ShowDialogOptions extends ModalDialogOptions {
 }
 
 export class ModalDialogParams {
-  constructor(public context: any = {}, public closeCallback: (...args) => any) {}
+  constructor(
+    public context: any = {},
+    public closeCallback: (...args) => any,
+  ) {}
 }
 
 @Injectable()
@@ -50,7 +63,12 @@ export class ModalDialogService {
   openedModalParams: Array<ModalDialogParams>;
   _closed$: Subject<ModalDialogParams>;
 
-  constructor(private location: NSLocationStrategy, private zone: NgZone, private appRef: ApplicationRef, private defaultInjector: Injector) {}
+  constructor(
+    private location: NSLocationStrategy,
+    private zone: NgZone,
+    private appRef: ApplicationRef,
+    private defaultInjector: Injector,
+  ) {}
 
   /**
    * Emits anytime a modal is closed with the ModalDialogParams which were injected into the component which is now closing.
@@ -68,7 +86,9 @@ export class ModalDialogService {
     //   throw new Error('No viewContainerRef: ' + 'Make sure you pass viewContainerRef in ModalDialogOptions.');
     // }
 
-    let parentView = options.viewContainerRef?.element.nativeElement || Application.getRootView();
+    let parentView =
+      options.viewContainerRef?.element.nativeElement ||
+      getDefaultRootView((options.viewContainerRef?.injector ?? this.defaultInjector).get(NATIVE_WINDOW, null));
     if (options.target) {
       parentView = options.target;
     }
@@ -182,6 +202,8 @@ export class ModalDialogService {
     }
     this.location?._closeModalNavigation();
     portalOutlet?.dispose();
-    throw new Error('Failed to open dialog: the modal view could not be presented. This usually happens when another modal is already being presented.');
+    throw new Error(
+      'Failed to open dialog: the modal view could not be presented. This usually happens when another modal is already being presented.',
+    );
   }
 }

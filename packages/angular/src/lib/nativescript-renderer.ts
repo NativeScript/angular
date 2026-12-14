@@ -2,6 +2,7 @@ import {
   inject,
   Injectable,
   Injector,
+  OnDestroy,
   Renderer2,
   RendererFactory2,
   RendererStyleFlags2,
@@ -16,6 +17,7 @@ import {
   getViewById,
   Observable,
   profile,
+  removeTaggedAdditionalCSS,
   View,
 } from '@nativescript/core';
 import { isKnownView } from './element-registry';
@@ -31,6 +33,7 @@ import {
 import { NativeScriptDebug } from './trace';
 import { ViewUtil } from './view-util';
 import { getFirstNativeLikeView, NgView, TextNode } from './views';
+import { restyleRootViews } from './window';
 
 const addStyleToCss = profile(
   '"renderer".addStyleToCss',
@@ -114,8 +117,12 @@ function modifiesDom() {
   };
 }
 
-export class NativeScriptRendererFactory implements RendererFactory2 {
+@Injectable()
+export class NativeScriptRendererFactory implements RendererFactory2, OnDestroy {
   private componentRenderers = new Map<string, Renderer2>();
+  /** Tags of the CSS added for each component, so one component's styles can be removed. */
+  private styleTags = new Set<string>();
+  private replacedComponents = new Set<string>();
   private defaultRenderer: Renderer2;
   // backwards compatibility with RadListView
   private rootView = inject(APP_ROOT_VIEW);
@@ -164,19 +171,52 @@ export class NativeScriptRendererFactory implements RendererFactory2 {
       return renderer;
     }
 
+    const styleTag = this.styleTag(type.id);
+    if (type.styles.length) {
+      this.styleTags.add(styleTag);
+    }
     if (type.encapsulation === ViewEncapsulation.None) {
-      type.styles.map((s) => stripCssVarNamespace(s.toString())).forEach((v) => addStyleToCss(v, this.rootModuleID));
+      type.styles.map((s) => stripCssVarNamespace(s.toString())).forEach((v) => addStyleToCss(v, styleTag));
       renderer = this.defaultRenderer;
     } else {
       runInInjectionContext(this.injector, () => {
-        renderer = new EmulatedRenderer(type, hostElement);
+        renderer = new EmulatedRenderer(type, hostElement, styleTag);
       });
       (<EmulatedRenderer>renderer).applyToHost(hostElement);
     }
 
     this.componentRenderers.set(type.id, renderer);
+    if (this.replacedComponents.delete(type.id)) {
+      // Views already on screen keep the rules they matched until their CSS state is refreshed.
+      if (type.encapsulation === ViewEncapsulation.None) {
+        restyleRootViews();
+      } else {
+        hostElement._onCssStateChange?.();
+      }
+    }
     return renderer;
   }
+
+  /** Called by Angular when it replaces a component's definition in place (HMR). */
+  componentReplaced(componentId: string) {
+    this.componentRenderers.delete(componentId);
+    const styleTag = this.styleTag(componentId);
+    if (this.styleTags.delete(styleTag)) {
+      removeTaggedAdditionalCSS(styleTag);
+    }
+    this.replacedComponents.add(componentId);
+  }
+
+  ngOnDestroy() {
+    this.styleTags.forEach((tag) => removeTaggedAdditionalCSS(tag));
+    this.styleTags.clear();
+    this.componentRenderers.clear();
+  }
+
+  private styleTag(componentId: string) {
+    return `${this.rootModuleID}:${componentId}`;
+  }
+
   begin() {
     if (__APPLE__ && this.wrapCdInTransaction) {
       if (this.cdDepth > 0) {
@@ -502,9 +542,12 @@ const addScopedStyleToCss = profile(
 export class EmulatedRenderer extends NativeScriptRenderer {
   private contentAttr: string;
   private hostAttr: string;
-  private rootModuleId = inject(NATIVESCRIPT_ROOT_MODULE_ID);
 
-  constructor(component: RendererType2, rootView: View) {
+  constructor(
+    component: RendererType2,
+    rootView: View,
+    private styleTag: string | number = inject(NATIVESCRIPT_ROOT_MODULE_ID),
+  ) {
     super(rootView);
 
     const componentId = component.id.replace(ATTR_SANITIZER, '_');
@@ -538,6 +581,6 @@ export class EmulatedRenderer extends NativeScriptRenderer {
     styles
       .map((s) => s.toString())
       .map((s) => stripCssVarNamespace(replaceNgAttribute(s, componentId)))
-      .forEach((s) => addScopedStyleToCss(s, this.rootModuleId));
+      .forEach((s) => addScopedStyleToCss(s, this.styleTag));
   }
 }
