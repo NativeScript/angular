@@ -129,7 +129,8 @@ function writeWatchFixture() {
     }),
     'src/main.ts': 'export const sdk: number = android.sdk;\n',
     'src/globals.d.ts': '/// <reference path="../types/android.d.ts" />\n',
-    'types/android.d.ts': 'declare const android: { sdk: number };\n',
+    'types/android.d.ts': '/// <reference path="./android-api.d.ts" />\ndeclare const android: { sdk: number };\n',
+    'types/android-api.d.ts': 'declare const androidApi: number;\n',
     'typings/extra.d.ts': 'declare const extra: string;\n',
   };
   for (const [rel, content] of Object.entries(fixture)) {
@@ -150,12 +151,14 @@ describe('type check watch inputs', () => {
     fs.rmSync(fixture.dir, { recursive: true, force: true });
   });
 
-  it('lists the tsconfig, its extends chain and the declaration files it includes', () => {
+  it('lists the tsconfig, its extends chain, its declaration files and their reference targets', () => {
     expect(typeCheckConfigInputs(fixture.at('tsconfig.json')).sort()).toEqual(
       [
         fixture.at('tsconfig.json'),
         fixture.at('tsconfig.base.json'),
         fixture.at('src/globals.d.ts'),
+        fixture.at('types/android.d.ts'),
+        fixture.at('types/android-api.d.ts'),
         fixture.at('typings/extra.d.ts'),
       ].sort(),
     );
@@ -299,9 +302,29 @@ describe('angularBuildTypeCheckPlugin', () => {
       expect(watched(ctx)).not.toContain(fixture.at('src/main.ts'));
     });
 
+    it('watches reference targets even when bundling fails before the check finishes', async () => {
+      const ctx = hookContext(true);
+      const runner = fakeRunner({ failed: true, diagnostics: 'x' });
+      const hooks = run(
+        angularBuildTypeCheckPlugin({
+          tsconfig: fixture.at('tsconfig.json'),
+          fileReplacements: [],
+          createRunner: () => runner,
+        }),
+        ctx,
+      );
+
+      hooks.buildStart();
+      await hooks.buildEnd(new Error('bundling failed'));
+      expect(watched(ctx)).toEqual(
+        expect.arrayContaining([fixture.at('types/android.d.ts'), fixture.at('types/android-api.d.ts')]),
+      );
+    });
+
     it('watches the declaration files the check read, now and on later builds', async () => {
       const ctx = hookContext(true);
-      const reference = fixture.at('types/android.d.ts');
+      // Read by the program but not reachable from the tsconfig's own files.
+      const reference = fixture.at('types/from-program.d.ts');
       const runner = fakeRunner({ failed: true, diagnostics: 'x', declarationFiles: [reference] });
       const hooks = run(
         angularBuildTypeCheckPlugin({

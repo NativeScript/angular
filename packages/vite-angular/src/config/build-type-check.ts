@@ -100,22 +100,34 @@ function loadTypeScript(tsconfig: string): typeof TS | undefined {
 
 /**
  * The type check's inputs that are not modules: `tsconfig`, every file in
- * its `extends` chain, and the project's own declaration files it lists
- * (`files` plus `include` matches).
+ * its `extends` chain, the project's own declaration files it lists
+ * (`files` plus `include` matches), and the `/// <reference path>` targets
+ * reachable from those.
  */
 export function typeCheckConfigInputs(tsconfig: string): string[] {
   const ts = loadTypeScript(tsconfig);
   const inputs = new Set([path.resolve(tsconfig)]);
+  if (!ts) return [...inputs];
   // A missing or unreadable tsconfig is reported by the type check itself.
-  const parsed = ts?.getParsedCommandLineOfConfigFile(tsconfig, undefined, {
+  const parsed = ts.getParsedCommandLineOfConfigFile(tsconfig, undefined, {
     ...ts.sys,
     onUnRecoverableConfigFileDiagnostic: () => undefined,
   });
   // Set by getParsedCommandLineOfConfigFile, but typed only through CompilerOptions' index signature.
   const configFile = parsed?.options.configFile as TS.TsConfigSourceFile | undefined;
   for (const file of configFile?.extendedSourceFiles ?? []) inputs.add(path.resolve(file));
-  for (const file of parsed?.fileNames ?? []) {
-    if (isProjectDeclarationFile(file)) inputs.add(path.resolve(file));
+  const declarations = (parsed?.fileNames ?? []).filter(isProjectDeclarationFile).map((file) => path.resolve(file));
+  // Reference targets are otherwise known only from a finished type check,
+  // which a first build that fails while bundling never reaches.
+  for (let file = declarations.pop(); file; file = declarations.pop()) {
+    if (inputs.has(file)) continue;
+    inputs.add(file);
+    const text = ts.sys.readFile(file);
+    if (!text) continue;
+    for (const { fileName } of ts.preProcessFile(text, false, false).referencedFiles) {
+      const target = path.resolve(path.dirname(file), fileName);
+      if (isProjectDeclarationFile(target) && ts.sys.fileExists(target)) declarations.push(target);
+    }
   }
   return [...inputs];
 }
