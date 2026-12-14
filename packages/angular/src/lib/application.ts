@@ -1,12 +1,15 @@
 import {
+  afterNextRender,
   ApplicationRef,
   EnvironmentProviders,
+  Injector,
   NgModuleRef,
   NgZone,
   PlatformRef,
   Provider,
   ɵresetCompiledComponents,
 } from '@angular/core';
+import { NavigationCancel, NavigationEnd, NavigationError, Router } from '@angular/router';
 import {
   Application,
   ApplicationEventData,
@@ -242,8 +245,8 @@ interface ViteHotContext {
 
 type MainRef = NgModuleRef<unknown> | ApplicationRef;
 
-// A zone that never settles (e.g. an app-level setInterval) must not stall the dev client's update queue.
-const HMR_STABLE_TIMEOUT_MS = 5000;
+// An app that never settles (e.g. an app-level setInterval) must not stall the dev client's update queue.
+const HMR_READY_TIMEOUT_MS = 5000;
 
 function logHmr(message: string, error?: unknown) {
   if (error === undefined) {
@@ -266,29 +269,52 @@ function readHmrParticipants(ref: MainRef): readonly NativeScriptHmrParticipant[
   }
 }
 
-async function whenHmrAppStable(ref: MainRef): Promise<boolean> {
+/**
+ * Resolves once the rebooted app has rendered its initial navigation, or once it is stable
+ * when it has no router. Stability alone is not waited for: every in-flight HttpClient request
+ * keeps an app unstable, so a slow backend would hold the restore (and the dev client's
+ * update queue) until it answers.
+ */
+async function whenHmrAppReady(ref: MainRef): Promise<boolean> {
   const appRef = ref instanceof ApplicationRef ? ref : ref.injector.get(ApplicationRef);
   const zone = ref.injector.get(NgZone);
+  const router = ref.injector.get(Router, null);
   let timer: ReturnType<typeof setTimeout>;
-  const stable = await Promise.race([
+  const ready = await Promise.race([
     appRef.whenStable().then(() => true),
+    ...(router ? [whenInitialNavigationRendered(router, ref.injector).then(() => true)] : []),
     // Outside Angular: a pending timer in the Angular zone would itself keep the app unstable.
     new Promise<boolean>((resolve) =>
-      zone.runOutsideAngular(() => (timer = setTimeout(() => resolve(false), HMR_STABLE_TIMEOUT_MS))),
+      zone.runOutsideAngular(() => (timer = setTimeout(() => resolve(false), HMR_READY_TIMEOUT_MS))),
     ),
   ]);
   clearTimeout(timer);
-  if (!stable) {
-    logHmr(`The app was not stable ${HMR_STABLE_TIMEOUT_MS}ms after an HMR reboot; restoring HMR state anyway.`);
+  if (!ready) {
+    logHmr(`The app was not ready ${HMR_READY_TIMEOUT_MS}ms after an HMR reboot; restoring HMR state anyway.`);
   }
   return !appRef.destroyed;
+}
+
+function whenInitialNavigationRendered(router: Router, injector: Injector): Promise<void> {
+  const navigated =
+    router.navigated && !router.getCurrentNavigation()
+      ? Promise.resolve()
+      : new Promise<void>((resolve) =>
+          router.events
+            .pipe(
+              filter((e) => e instanceof NavigationEnd || e instanceof NavigationCancel || e instanceof NavigationError),
+              take(1),
+            )
+            .subscribe(() => resolve()),
+        );
+  return navigated.then(() => new Promise<void>((resolve) => afterNextRender(() => resolve(), { injector })));
 }
 
 // This module is never re-evaluated in a dev session, but the app entry that
 // calls runNativeScriptAngularApp is, so this state outlives each app run.
 const hmrReboots = new HmrRebootState<MainRef, Map<string, HmrSnapshot>>({
   save: (ref) => saveHmrSnapshots(readHmrParticipants(ref), logHmr),
-  whenStable: whenHmrAppStable,
+  whenReady: whenHmrAppReady,
   restore: async (ref, snapshots) => {
     if (snapshots.size) {
       const zone = ref.injector.get(NgZone);

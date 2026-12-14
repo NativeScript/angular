@@ -7,7 +7,7 @@ export type HmrRebootResult = void | { error: unknown };
 export interface HmrRebootEffects<Ref, Snapshots> {
   save(ref: Ref): Snapshots;
   /** Resolves to false when the app was destroyed while waiting. */
-  whenStable(ref: Ref): Promise<boolean>;
+  whenReady(ref: Ref): Promise<boolean>;
   restore(ref: Ref, snapshots: Snapshots): Promise<void>;
   log: HmrLog;
 }
@@ -112,7 +112,7 @@ export class HmrRebootState<Ref, Snapshots> {
       return { error: result.error };
     }
     try {
-      const alive = await this.effects.whenStable(result.ref);
+      const alive = await this.effects.whenReady(result.ref);
       const held = this.held;
       if (!alive || this.current !== run || !held) {
         return;
