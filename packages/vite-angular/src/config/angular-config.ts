@@ -314,9 +314,10 @@ function createAngularPlugins(opts: {
       // don't follow it (Analog builds them against `process.cwd()`); the
       // payload rules translate them to the ids compiled components listen for.
       workspaceRoot: analogWorkspaceRoot,
-      // Analog (3.0.x, ngtsc) collects these diagnostics only under `vite
-      // serve`; `angularBuildTypeCheckPlugin` covers `vite build`.
-      disableTypeChecking: !opts.typeCheck,
+      // One checker per mode. Analog's per-file check rejects a bad edit on
+      // the dev server; in `vite build` it would repeat what
+      // `angularBuildTypeCheckPlugin` checks across the whole program.
+      disableTypeChecking: !(opts.typeCheck && opts.hmrActive),
     }),
     ...(hmrAngularLiveReload ? angularHmrPayloadRulesPlugins({ workspaceRoot: analogWorkspaceRoot }) : []),
     ...(opts.hmrActive ? [angularComponentRegistryPlugin()] : []),
@@ -357,9 +358,10 @@ export const angularConfig = ({
    */
   workspaceRoot?: string;
   /**
-   * Report TypeScript and Angular template type errors: on the dev server
-   * they reject the edit, and in `vite build` they fail the build. Defaults
-   * to `true`.
+   * Report TypeScript and Angular template type errors: on the HMR dev server
+   * Analog checks each edited file and rejects an edit with errors; `vite
+   * build` checks the whole program once and fails the build. Defaults to
+   * `true`.
    * `NS_VITE_TYPECHECK` and `--env.typecheck` (`off`/`false`/`disabled`, or
    * `error`/`true`) override it.
    */

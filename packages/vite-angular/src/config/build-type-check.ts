@@ -184,17 +184,20 @@ export function createWorkerTypeCheckRunner(): AngularTypeCheckRunner {
 }
 
 /**
- * `vite build` counterpart of Analog's dev-server type checking, which
- * Analog only performs under `vite serve`. The check starts in `buildStart`
- * and is awaited in `buildEnd`; errors fail the build (in `--watch`, only
- * that rebuild, so the watcher keeps going, and edits to the tsconfig or
- * declaration files also trigger a rebuild).
+ * The whole-program type check for `vite build`, in place of Analog's
+ * per-file check, which `angularConfig` leaves to the dev server. The check
+ * starts in `buildStart` and is awaited in `buildEnd`; errors fail the build
+ * (in `--watch`, only that rebuild, so the watcher keeps going, and edits to
+ * the tsconfig or declaration files also trigger a rebuild).
  */
 export function angularBuildTypeCheckPlugin(opts: {
   tsconfig: string;
   fileReplacements: { replace: string; with: string }[];
+  /** `false` reports type errors, and a check that could not run, as warnings without failing the build. Defaults to `true`. */
+  failOnError?: boolean;
   createRunner?: () => AngularTypeCheckRunner;
 }): Plugin {
+  const failOnError = opts.failOnError ?? true;
   const request: AngularTypeCheckRequest = { tsconfig: opts.tsconfig, fileReplacements: opts.fileReplacements };
   let runner: AngularTypeCheckRunner | undefined;
   let pending: Promise<AngularTypeCheckResult | Error> | undefined;
@@ -228,16 +231,20 @@ export function angularBuildTypeCheckPlugin(opts: {
       if (!check || error) return;
       const result = await check;
       if (result instanceof Error) {
-        this.error(`Angular type check could not run: ${result.message}`);
+        const message = `Angular type check could not run: ${result.message}`;
+        if (failOnError) this.error(message);
+        this.warn(message);
+        return;
       }
       if (watchMode && result.declarationFiles) {
         lastDeclarationFiles = result.declarationFiles;
         for (const file of lastDeclarationFiles) this.addWatchFile(file);
       }
       if (result.failed) {
-        this.error(`TypeScript / Angular type errors:\n\n${result.diagnostics}`);
-      }
-      if (result.diagnostics) {
+        const message = `TypeScript / Angular type errors:\n\n${result.diagnostics}`;
+        if (failOnError) this.error(message);
+        this.warn(message);
+      } else if (result.diagnostics) {
         this.warn(result.diagnostics);
       }
     },
