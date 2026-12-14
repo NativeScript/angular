@@ -2,7 +2,6 @@ import { mergeConfig, type UserConfig, type Plugin } from 'vite';
 import path from 'path';
 import fs from 'node:fs';
 import angular from '@analogjs/vite-plugin-angular';
-import { fileURLToPath } from 'node:url';
 import { baseConfig, getCliFlags, getMonorepoWorkspaceRoot, resolveVerboseFlag } from '@nativescript/vite/framework';
 import '../flavor.js';
 import { angularComponentRegistryPlugin } from '../hmr/component-registry-plugin.js';
@@ -377,11 +376,6 @@ export const angularConfig = ({
     workspaceRoot,
     typeCheck: resolveTypeCheck(typeCheck),
   });
-  // Angular browser animations are never used in NativeScript; the stub alias below is unconditional.
-  const disableAnimations = true;
-
-  // Single merged alias array — a second `resolve` key from a conditional
-  // spread would silently clobber the fesm2022 and RxJS aliases.
   const angularAliases: { find: RegExp; replacement: string }[] = [
     // Map Angular deep ESM paths to bare package ids
     { find: /^@angular\/([^/]+)\/fesm2022\/.*\.mjs$/, replacement: '@angular/$1' },
@@ -390,19 +384,6 @@ export const angularConfig = ({
     // blocking deep path aliases. Instead, the `es2015` resolve condition is added
     // below so rxjs resolves to its modern ESM builds via the exports map.
   ];
-  if (disableAnimations) {
-    const animationsStub = fileURLToPath(new URL('../shims/angular-animations-stub.js', import.meta.url));
-    angularAliases.push(
-      {
-        find: /^@angular\/animations(\/.+)?$/, // match subpaths too
-        replacement: animationsStub,
-      },
-      {
-        find: /^@angular\/platform-browser\/animations(\/.+)?$/,
-        replacement: animationsStub,
-      },
-    );
-  }
 
   const config = mergeConfig(baseConfig({ mode, flavor: 'angular' }), {
     plugins,

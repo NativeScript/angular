@@ -76,3 +76,17 @@ describe('angularConfig optimizeDeps', () => {
     expect((config.plugins ?? []).flat().map((p: any) => p?.name)).not.toContain('ns-disable-optimize-deps');
   });
 });
+
+describe('angularConfig resolve aliases', () => {
+  it('leaves @angular/animations to resolve to the real packages', () => {
+    const aliases = (angularConfig({ mode: 'production' }).resolve?.alias ?? []) as { find: RegExp }[];
+    for (const id of [
+      '@angular/animations',
+      '@angular/animations/browser',
+      '@angular/platform-browser/animations',
+      '@angular/platform-browser/animations/async',
+    ]) {
+      expect(aliases.filter(({ find }) => find.test(id))).toEqual([]);
+    }
+  });
+});

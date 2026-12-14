@@ -6,7 +6,7 @@ export default [
     files: ['**/*.ts'],
     rules: {
       '@typescript-eslint/no-explicit-any': 'warn',
-      // Stubs (the animations shim, test doubles) are empty on purpose.
+      // Test doubles are empty on purpose.
       '@typescript-eslint/no-empty-function': 'off',
       'no-empty': ['error', { allowEmptyCatch: true }],
     },
