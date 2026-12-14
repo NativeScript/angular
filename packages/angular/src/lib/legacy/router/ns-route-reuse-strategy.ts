@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, OnDestroy } from '@angular/core';
 import { RouteReuseStrategy, ActivatedRouteSnapshot, DetachedRouteHandle } from '@angular/router';
 
 import { NativeScriptDebug } from '../../trace';
@@ -114,10 +114,20 @@ class DetachedStateCache {
  * Reuses routes as long as their route config is the same.
  */
 @Injectable()
-export class NSRouteReuseStrategy implements RouteReuseStrategy {
+export class NSRouteReuseStrategy implements RouteReuseStrategy, OnDestroy {
   private cacheByOutlet: { [key: string]: DetachedStateCache } = {};
 
   constructor(private location: NSLocationStrategy) {}
+
+  /**
+   * The router never drops stored handles, not even when the application is destroyed, so the
+   * pages this strategy detached are destroyed here.
+   */
+  ngOnDestroy() {
+    const caches = Object.values(this.cacheByOutlet).reverse();
+    this.cacheByOutlet = {};
+    caches.forEach((cache) => cache.clear());
+  }
 
   shouldDetach(route: ActivatedRouteSnapshot): boolean {
     route = findTopActivatedRouteNodeForOutlet(route);
