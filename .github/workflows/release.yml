@@ -6,7 +6,7 @@ on:
       project:
         description: Package to release
         type: choice
-        options: [angular, zone-js]
+        options: [angular, zone-js, vite-angular]
         default: angular
       version:
         description: Version specifier (e.g. 22.0.0, 22.0.0-rc.4, patch, minor)
