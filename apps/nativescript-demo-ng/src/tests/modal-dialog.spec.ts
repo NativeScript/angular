@@ -1,10 +1,11 @@
 // make sure you import mocha-config before @angular/core
 import { Component, inject, NgModule, NO_ERRORS_SCHEMA, ViewContainerRef } from '@angular/core';
-import { TestBed, waitForAsync } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
+import { View } from '@nativescript/core';
 import { FrameService, ModalDialogParams, ModalDialogService, NativeScriptCommonModule, NSLocationStrategy, Outlet } from '@nativescript/angular';
 
 import { FakeFrameService } from './ns-location-strategy.spec';
-import { closeRemainingModals } from './test-utils.spec';
+import { closeRemainingModals, isPresentingModally, waitUntil } from './test-utils.spec';
 
 @Component({
   selector: 'modal-comp',
@@ -76,55 +77,44 @@ describe('modal-dialog', () => {
 
   afterEach(() => closeRemainingModals());
 
-  it('showModal does not throws when there is no viewContainer provided', waitForAsync(async () => {
+  async function createSuccessComponent(): Promise<SuccessComponent> {
+    const fixture = TestBed.createComponent(SuccessComponent);
+    await fixture.whenRenderingDone();
+    const comp = fixture.componentRef.instance;
+    const outlet = new Outlet('primary', null, 'primary', 0);
+    outlet.frames.push(comp.vcRef.element.nativeElement.page.frame);
+    comp.locationStrategy._getOutlets().push(outlet);
+    comp.locationStrategy.pushState(null, 'test', '/test', null);
+    return comp;
+  }
+
+  // `showModal` resolves when the modal starts closing; iOS can only present the next one once
+  // the dismissal has finished.
+  function whenDismissed(view: View): Promise<void> {
+    return waitUntil(() => !isPresentingModally(view));
+  }
+
+  it('showModal does not throws when there is no viewContainer provided', async () => {
     const fixture = TestBed.createComponent(FailComponent);
     const service = <ModalDialogService>fixture.componentRef.instance.service;
     await fixture.whenRenderingDone();
-    // expect(() => service.showModal(ModalComponent, {})).toThrow("No viewContainerRef: Make sure you pass viewContainerRef in ModalDialogOptions.");
-    expect(() => service.showModal(ModalComponent, {})).not.toThrow();
-  }));
+    let result: Promise<unknown>;
+    expect(() => (result = service.showModal(ModalComponent, {}))).not.toThrow();
+    await result;
+    await whenDismissed(fixture.nativeElement);
+  });
 
-  it('showModal succeeds when there is viewContainer provided', waitForAsync(async () => {
-    const fixture = TestBed.createComponent(SuccessComponent);
-    const service = fixture.componentRef.instance.service;
-    const locStrategy = fixture.componentRef.instance.locationStrategy;
-    await fixture.whenRenderingDone();
-    const outlet = new Outlet('primary', null, 'primary', 0);
-    let parentView = fixture.componentRef.instance.vcRef.element.nativeElement;
-    parentView = parentView.page && parentView.page.frame;
-    outlet.frames.push(parentView);
-    locStrategy._getOutlets().push(outlet);
+  it('showModal succeeds when there is viewContainer provided', async () => {
+    const comp = await createSuccessComponent();
+    await comp.service.showModal(ModalComponent, { viewContainerRef: comp.vcRef });
+    await whenDismissed(comp.vcRef.element.nativeElement);
+  });
 
-    locStrategy.pushState(null, 'test', '/test', null);
-
-    const comp = fixture.componentRef.instance;
-    service.showModal(ModalComponent, { viewContainerRef: comp.vcRef }).catch((e) => fail(e));
-  }));
-
-  it('showModal passes modal params and gets result when resolved', waitForAsync(async () => {
+  it('showModal passes modal params and gets result when resolved', async () => {
     const context = { property: 'my context' };
-    const fixture = TestBed.createComponent(SuccessComponent);
-
-    const service = <ModalDialogService>fixture.componentRef.instance.service;
-    const locStrategy = <NSLocationStrategy>fixture.componentRef.instance.locationStrategy;
-    const outlet = new Outlet('primary', null, 'primary', 0);
-
-    let parentView = fixture.componentRef.instance.vcRef.element.nativeElement;
-    parentView = parentView.page && parentView.page.frame;
-    outlet.frames.push(parentView);
-    locStrategy._getOutlets().push(outlet);
-
-    locStrategy.pushState(null, 'test', '/test', null);
-
-    const comp = <SuccessComponent>fixture.componentRef.instance;
-    service
-      .showModal(ModalComponent, {
-        viewContainerRef: comp.vcRef,
-        context: context,
-      })
-      .then((res) => {
-        expect(res).toEqual(context);
-      })
-      .catch((e) => fail(e));
-  }));
+    const comp = await createSuccessComponent();
+    const result = await comp.service.showModal(ModalComponent, { viewContainerRef: comp.vcRef, context });
+    expect(result).toEqual(context);
+    await whenDismissed(comp.vcRef.element.nativeElement);
+  });
 });
