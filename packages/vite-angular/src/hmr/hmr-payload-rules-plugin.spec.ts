@@ -114,11 +114,13 @@ describe('angularHmrPayloadRulesPlugins', () => {
     });
     middlewares = [];
     plugins[0].configResolved({ root: workspace });
-    plugins[0].configureServer({
+    const server = {
       ws: channel.channel,
       config: { logger: { warn: vi.fn() } },
       middlewares: { use: (fn: any) => middlewares.push(fn) },
-    });
+    };
+    plugins[0].configureServer(server);
+    plugins[1].configureServer.handler(server);
     plugins[0].transform('compiled output', `${homeFile}?v=1`);
   });
 
@@ -130,6 +132,7 @@ describe('angularHmrPayloadRulesPlugins', () => {
     expect(plugins).toHaveLength(3);
     expect(plugins[0].hotUpdate.order).toBe('pre');
     expect(plugins[1].hotUpdate.order).toBe('post');
+    expect(plugins[1].configureServer.order).toBe('post');
     expect(plugins[2].enforce).toBe('post');
     expect(plugins.every((plugin) => plugin.apply === 'serve')).toBe(true);
   });
@@ -151,6 +154,46 @@ describe('angularHmrPayloadRulesPlugins', () => {
     node.isSelfAccepting = true;
     runPostHook(ctx);
     expect(node.isSelfAccepting).toBe(false);
+  });
+
+  describe("Analog's full reload of a component .ts edit", () => {
+    const analogReload = (file: string) =>
+      channel.channel.send({ type: 'full-reload', triggeredBy: file.split(path.sep).join('/') });
+
+    it('is dropped for a class change, which keeps the class stale for the entry update', async () => {
+      await runHook(saveContext(homeFile, HOME_SOURCE.replace('signal(0)', 'signal(10)')));
+      analogReload(homeFile);
+      sendHomeUpdate(3);
+      expect(channel.sent).toEqual([]);
+    });
+
+    it('is dropped for the root component', () => {
+      analogReload(rootFile);
+      expect(channel.sent).toEqual([]);
+    });
+
+    it('goes out for a file that is not rebooted through the entry', () => {
+      const other = path.join(workspace, 'src/app/other.component.ts');
+      analogReload(other);
+      expect(channel.sent).toHaveLength(1);
+    });
+
+    it('hands the edit back to Vite when Analog answered it with no modules', async () => {
+      const node = { isSelfAccepting: false, importers: new Set() };
+      const ctx = { ...saveContext(homeFile, HOME_SOURCE.replace('signal(0)', 'signal(10)')), modules: [node] };
+      await runHook(ctx);
+      const css = { isSelfAccepting: true, importers: new Set() };
+      ctx.modules = [css] as never[];
+      expect(runPostHook(ctx)).toEqual([css, node]);
+    });
+
+    it('leaves the modules of an in-place change to Analog', async () => {
+      const node = { isSelfAccepting: false, importers: new Set() };
+      const ctx = { ...saveContext(homeFile, HOME_SOURCE.replace('text="a"', 'text="b"')), modules: [node] };
+      await runHook(ctx);
+      ctx.modules = [];
+      expect(runPostHook(ctx)).toBeUndefined();
+    });
   });
 
   it('keeps the marking of a template-only change', async () => {
