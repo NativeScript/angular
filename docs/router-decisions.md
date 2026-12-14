@@ -240,7 +240,7 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 
 - **What:** on Android the outlet listens to `activityBackPressed` and cancels it when `stack.canNativePop(outlet)` says no for the frame it shows. Nothing is hooked on iOS.
 - **Why:** it is the only place either platform currently offers to refuse a back before it happens (design §7.4, §11).
-- **Where:** `page-stack-outlet.ts`, `onBackPressed`.
+- **Where:** `android-back-press.ts` (D60; was the outlet's `onBackPressed`).
 - **Proven:** on an Android 15 (API 35) emulator, with real back key presses: a press pops the stack and the router follows; a synchronous `canDeactivate` returning false refuses it and nothing native happens.
 
 ### D38. How an outlet knows whether its stack is embedded or a layer
@@ -260,7 +260,7 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 
 - **What:** when a back press comes from a dialog and the stack shown in it can go back, the outlet cancels the press and pops that stack. Only at the stack's root does the press close the dialog.
 - **Why:** on Android 13 and later `@nativescript/core` dismisses the whole dialog on back without asking the frames inside it. Popping first is design §7.5.
-- **Where:** `page-stack-outlet.ts`, `onBackPressed` (the dialog branch).
+- **Where:** `android-back-press.ts`: the dialog's layer is the top one, so its stacks are the target (D60).
 - **Proven:** API 35. Read, not run, for APIs below 33.
 - **Not done:** a `canDeactivate` refusal at the dialog stack's root does not stop the dialog from closing.
 
@@ -268,7 +268,7 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 
 - **What:** `@nativescript/core` picks the "topmost" frame for a back press, and a frame becomes topmost when it is navigated, even while its page is covered (scenario C8). When core's pick is a frame that is not loaded, the outlet cancels the press and sends the back to the innermost frame on screen that can go back, asking that frame's stack first.
 - **Why:** without it the press did nothing visible after navigating a covered stack.
-- **Where:** `page-stack-outlet.ts`, `onBackPressed` and `visibleFrameGoingBack`.
+- **Where:** replaced by D60: the target comes from the router's position, so a covered frame is never picked.
 - **Proven:** API 35.
 
 ### D28. Every `page-router-outlet` is one stack
@@ -415,13 +415,19 @@ Proven on an iOS simulator by `apps/nativescript-demo-ng/src/tests/experimental-
 - **Consequence to know:** this relies on `_routerState`, `_futureSnapshot` and `_root`; a version that changes them fails loudly when a state is restored.
 - **Also fixed with it:** stored subtrees are re-attached outermost first. The stock code stores a page's descendants separately before the page itself, and re-attaching them first left a nested component detached after going back, with or without frames.
 
+### D60. The router decides where Android's back button goes
+
+- **What (your call, 2026-12-14):** one handler, installed by `provideExperimentalNativeScriptRouter`, takes `activityBackPressed` from core. The press goes to the innermost frame with a page to go back to, from the active stack (top layer, selected tab, frames inside pages) outwards through the stacks hosting it, never past the top layer. It asks that stack's `canDeactivate` guards synchronously, then goes back natively, so the transition and the stack follow the same path as any native back. With nothing to go back to in the top layer, the press is left to the platform: a dialog closes, the app goes to the background.
+- **Why:** core picks `Frame.topmost()`, the frame that navigated last. It knows nothing of tabs, layers or frames inside pages: after going back to a page with a frame inside it, the press went to the outer frame, and after navigating a covered stack, to a hidden one (D41).
+- **Where:** `android-back-press.ts`; `core/manager.ts` (`nativeBackTarget`), `core/stack.ts` (`nativeBackFrame`).
+- **Consequence to know:** a press in a dialog the router does not show (core's `showModal` used directly) is still core's to handle.
+
 ## Known gaps
 
 - **iOS: going back to a page that is presenting a modal, while the modal is open, leaves the root frame stuck.** A bug in `@nativescript/core` (`ui/page/index.ios`), still present on core `main`. `viewWillDisappear` records `_presentedViewController` whenever the page has a presented controller, meant for "this page disappears because it presented something". When the page instead disappears because the frame pushes another page over it while its modal is up, the flag is recorded anyway; when the frame later goes back to it, `viewDidAppear` sees the flag and skips `setCurrent` and the frame's queue, so the back never completes and every later navigation of that frame queues behind it. Fix proposed upstream in NativeScript/NativeScript#11648. The outlet has no clean way around it; the device spec for it is pending on iOS until that is released.
 - **A named child stack cannot be routed with the parent's absolute URLs from inside one of its own pages.** `inject(Router)` there is the child's router, which does not know `/home`. Use the parent's router (`stack.parent.router`) or `relativeTo` a route of the parent. Frames inside pages (D56) share the stack's router, so this does not apply to them.
 - **In-place steps a page takes before the frame inside it registers** cannot be undone by `back()` once the frame exists; the frame starts from the state shown then. An outlet registers during the first change detection of its page, so this only happens if something navigates in between.
-- **Android: after returning to a page that shows a frame inside it, a back press skips that frame.** `@nativescript/core` puts a frame on top of its frame stack when it goes back, above the frames inside the page it returns to, and sends a back press to the topmost frame. So after `/shell/b/1` → `/other` → back, a press pops the shell page from the stack's own frame (or, when that frame cannot go back, reaches no outlet) instead of taking the inner frame back to `/shell/a`. The same holds for a child stack in a nested frame (C7). Re-pushing the frames inside the shown page (`_pushInFrameStackRecursive`, as core's tab view does on selection) when the outer frame goes back restores the order; not done yet.
-- **`Frame.topmost()` can be a hidden frame.** `@nativescript/core` moves a frame to the top of its frame stack when it is navigated, even while unloaded, so after navigating a covered child stack (C8) the "topmost" frame is that hidden one. This affects Android's own back handling and anything that falls back to `Frame.topmost()`, including the dialog services.
+- **`Frame.topmost()` can be a hidden frame.** `@nativescript/core` moves a frame to the top of its frame stack when it is navigated, even while unloaded, so after navigating a covered child stack (C8) the "topmost" frame is that hidden one. The router's Android back press does not use it (D60); anything else that falls back to `Frame.topmost()` is affected, including the dialog services.
 - **Android: a frame removed from the view tree before its first page's fragment transaction runs crashes the app** (`No view found for id … for fragment …`). A bug in `@nativescript/core`: `Frame._navigateCore` commits the page fragment asynchronously into the frame's own view, and teardown detaches that view without running or cancelling the pending transaction. It shows when a dialog containing a frame is closed right after it opened, router or not. The outlet works around it for its own frames by running the pending transaction in `ngOnDestroy` (D47); a plain `<Frame>` in a dialog still crashes. Fix proposed upstream in NativeScript/NativeScript#11649; D47 can go once it is released.
 - **Android below API 33, predictive back, and activity recreation** (rotation, process death) have not been run.
 - **An outlet re-attached to a stack that outlived its previous outlet** recreates pages whose components the old outlet destroyed; untested.
