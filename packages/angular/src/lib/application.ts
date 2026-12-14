@@ -18,6 +18,7 @@ import { AppHostView } from './app-host-view';
 import { addApplicationListener, runSynchronously } from './bootstrap-sync';
 import { NgModuleReason, NsNgApplicationInfo, NsNgWindowInfo, nsngRegistry, publishDevApi } from './dev-api';
 import { NativeScriptLoadingService } from './loading.service';
+import { createRunPlatform, runInitialize, whenReady } from './run-hooks';
 import { APP_ROOT_VIEW, DISABLE_ROOT_VIEW_HANDLING, NATIVESCRIPT_ROOT_MODULE_ID } from './tokens';
 import { NativeScriptDebug } from './trace';
 import { getWindowApi } from './window';
@@ -145,6 +146,18 @@ export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
   let loadingModuleRef: NgModuleRef<K> | ApplicationRef;
   let platformRef: PlatformRef = null;
   let bootstrapId = -1;
+  /**
+   * One-time setup, then the platform, before any application. The bootstrap functions pick up
+   * the platform created here: Angular keeps a single one.
+   */
+  const prepare = () => {
+    runInitialize(options.initialize);
+    if (!platformRef || platformRef.destroyed) {
+      const ref = createRunPlatform(options.platform);
+      platformRef = ref;
+      ref.onDestroy(() => (platformRef = platformRef === ref ? null : platformRef));
+    }
+  };
   const updatePlatformRef = (moduleRef: NgModuleRef<T | K> | ApplicationRef, reason: NgModuleReason) => {
     const newPlatformRef = moduleRef.injector.get(PlatformRef);
     if (newPlatformRef === platformRef) {
@@ -211,6 +224,7 @@ export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
     let settle: (result: { error?: unknown }) => void;
     settled = new Promise((resolve) => (settle = resolve));
     try {
+      prepare();
       bootstrapId = Date.now();
       const currentBootstrapId = bootstrapId;
       let bootstrapped = false;
@@ -377,12 +391,14 @@ export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
     ? () => undefined
     : addApplicationListener(Application.launchEvent, launchCallback);
   const removeExitListener = addApplicationListener(Application.exitEvent, exitCallback);
+  let removeReadyListener = () => undefined;
 
   const { hot } = nsngRegistry.register({
     disposeModules: disposeLastModules,
     disposePlatform,
     bootstrap: bootstrapRoot,
     detach: () => {
+      removeReadyListener();
       removeLaunchListener();
       removeExitListener();
     },
@@ -411,6 +427,7 @@ export function runNativeScriptAngularApp<T, K>(options: AppRunOptions<T, K>) {
   });
   const reason: NgModuleReason = hot ? 'hotreload' : 'applaunch';
 
+  removeReadyListener = whenReady(() => runInitialize(options.initialize));
   if (options.embedded || Application.hasLaunched()) {
     bootstrapRoot(reason);
   } else {

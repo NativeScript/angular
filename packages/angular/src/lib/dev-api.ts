@@ -128,6 +128,8 @@ class NsNgRegistry {
   private listeners = new Map<string, Set<Listener>>();
   /** The content request of each open window, kept across runs to rebuild it on reboot. */
   readonly windowRequests = new Map<string, WindowContentRequest>();
+  /** Whether `runNativeScriptAngularApp`'s `initialize` ran in this JS context. */
+  initialized = false;
 
   register(run: NsNgRun): { hot: boolean } {
     let hot = this.hotRerunPending;

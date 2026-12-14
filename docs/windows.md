@@ -79,9 +79,29 @@ runNativeScriptAngularApp({
 
 Root services are shared by every window. State that belongs to one window goes in the providers of that window's root component (`@Component({ providers })`).
 
-`application` runs when `runNativeScriptAngularApp` runs, before any window asks for content, so it also runs on a background launch (a push notification, a background fetch) that opens no window. If the shared application is destroyed, for example once background work is done, the next window creates it again.
+`application` runs when the first window asks for content, so a launch that opens no window does not create it. If the shared application is destroyed, the next window creates it again.
 
 The two styles mix: `window` can return a `ComponentRef` of the shared application for some windows and an `ApplicationRef` of their own for others.
+
+## One-time setup and the platform
+
+Both styles take `initialize` and `platform`:
+
+```ts
+runNativeScriptAngularApp({
+  initialize: () => {
+    initCrashReporting();
+    initPushNotifications();
+  },
+  platform: () => platformNativeScript([{ provide: SESSION, useClass: Session }]),
+  appModuleBootstrap: () => bootstrapApplication(AppComponent, appConfig),
+});
+```
+
+- **`initialize`** runs once per JS context, before the platform and any application exist. It runs at core's `ready` event, so on every launch, including one that opens no window (a push notification, a background fetch). An HMR reboot does not run it again. Its result is not awaited: async setup an application depends on belongs in that application's `provideAppInitializer`. On cores without NativeWindow, which have no `ready` event, it runs right before the first bootstrap.
+- **`platform`** creates the platform every application shares (default: `platformNativeScript()`), right before the first application. It is called again whenever the platform was destroyed (an HMR reboot does that), so create the platform inside it: returning one that is already destroyed throws.
+
+Nothing else is created until a window asks for content, so a launch that opens no window costs only `initialize`.
 
 ## Which window am I in?
 
@@ -104,8 +124,8 @@ Dialogs opened without a `viewContainerRef` open in the window of the injector t
 - **First window.** It keeps receiving the legacy `launch` event, so code listening to it keeps working. Other windows get their content through core's window content resolver; a resolver set before `runNativeScriptAngularApp` is still asked about windows `window` does not handle.
 - **Window closed.** What `window` returned for it is destroyed, as in the table above.
 - **Window detached** (an iOS scene disconnect, an Android activity recreation). Nothing is destroyed: the same window re-attaches.
-- **`exit`.** Every window's content and the shared application are destroyed. The platform stays. On Android the process can outlive `exit`; the next window creates everything again.
+- **`exit`.** Every window's content and the shared application are destroyed. The platform stays. On Android the process can outlive `exit`; the next window creates the applications again.
 - **Asynchronous bootstrap.** When `window` (or `application`) does not resolve synchronously, the window shows `launchView` meanwhile, if one is set.
-- **HMR.** A reboot destroys every window's content and the shared application, then calls `application` and `window` again for every window that is still open. See [dev-api.md](./dev-api.md).
+- **HMR.** A reboot destroys every window's content and the shared application (and the platform, unless `dispose({ disposePlatform: false })`), then calls `platform`, `application` and `window` again for every window that is still open. `initialize` is not called again. See [dev-api.md](./dev-api.md).
 
 `embedded` and `loadingModule` are only supported with `appModuleBootstrap`.

@@ -51,6 +51,8 @@ nsng.dispose();
 const { error } = await nsng.whenStable();
 ```
 
+The re-run calls `platform` again when the platform was disposed, but not `initialize`: that runs once per JS context, so SDKs set up there stay set up.
+
 State to keep across the reboot (the current route, open dialogs, caches) is read before `dispose()`, through `on('beforeDispose')` and the injectors returned by `getApplications()` / `getWindows()`, and restored on `on('bootstrapped')`, for each window. That logic belongs to the integration, not to `@nativescript/angular`.
 
 Keep that state until a run bootstraps successfully. After a failed bootstrap the run is still registered, so the next edit's `dispose()` raises `beforeDispose` again, but `getApplications()` is empty: an integration that reads its state there would replace the last good state with nothing.

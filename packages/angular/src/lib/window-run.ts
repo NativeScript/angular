@@ -5,7 +5,8 @@ import { postAngularBootstrap$, preAngularDisposal$ } from './app-events';
 import type { AppLaunchView } from './application';
 import { addApplicationListener, runSynchronously } from './bootstrap-sync';
 import { NgModuleReason, NsNgApplicationInfo, NsNgWindowInfo, nsngRegistry } from './dev-api';
-import { BootstrapContext, platformNativeScript } from './platform-nativescript';
+import { BootstrapContext } from './platform-nativescript';
+import { createRunPlatform, runInitialize, whenReady } from './run-hooks';
 import { APP_ROOT_VIEW, NATIVESCRIPT_ROOT_MODULE_ID } from './tokens';
 import { NativeScriptDebug } from './trace';
 import type { NativeWindow, WindowContentRequest } from '@nativescript/core';
@@ -49,11 +50,20 @@ export type NativeScriptWindowBootstrap =
   | undefined;
 
 export interface WindowAppRunOptions {
-  /** Creates the platform every application shares. Defaults to `platformNativeScript()`. */
+  /**
+   * Runs one-time setup (SDKs and the like) once per JS context, before the platform and any
+   * application are created: at core's `ready` event, so also on a launch that opens no window.
+   * An HMR reboot does not run it again. A returned promise is not awaited.
+   */
+  initialize?: () => void;
+  /**
+   * Creates the platform every application shares, before the first application. Defaults to
+   * `platformNativeScript()`. Called again after the platform was destroyed (an HMR reboot does that).
+   */
   platform?: () => PlatformRef;
   /**
-   * Creates an application shared by every window, before any window asks for content
-   * (so also on a background launch). Handed to the `window` callback as `appRef`.
+   * Creates an application shared by every window, when the first window asks for content.
+   * Handed to the `window` callback as `appRef`.
    */
   application?: (context: {
     platformRef: PlatformRef;
@@ -135,9 +145,15 @@ export function runWindowsApp(options: WindowAppRunOptions) {
 
   const ensurePlatform = () => {
     if (!platformRef || platformRef.destroyed) {
-      platformRef = (options.platform ?? (() => platformNativeScript()))();
+      platformRef = createRunPlatform(options.platform);
     }
     return platformRef;
+  };
+
+  /** One-time setup, then the platform, before any application. */
+  const prepare = () => {
+    runInitialize(options.initialize);
+    ensurePlatform();
   };
 
   const removeStylesOnDestroy = (ref: ApplicationRef | NgModuleRef<unknown>) => {
@@ -274,6 +290,7 @@ export function runWindowsApp(options: WindowAppRunOptions) {
     reason: NgModuleReason,
   ): View | null | undefined => {
     destroyEntry(entries.get(windowKey(window)), reason);
+    prepare();
     if (window && request) {
       nsngRegistry.windowRequests.set(window.id, request);
     }
@@ -419,7 +436,6 @@ export function runWindowsApp(options: WindowAppRunOptions) {
   };
 
   const bootstrap = (reason: NgModuleReason) => {
-    ensureShared(reason);
     const windows: (NativeWindow | null)[] = windowApi
       ? windowApi.getWindows().filter((w) => w.state !== 'closed')
       : Application.hasLaunched()
@@ -472,7 +488,7 @@ export function runWindowsApp(options: WindowAppRunOptions) {
   });
   const reason: NgModuleReason = hot ? 'hotreload' : 'applaunch';
 
-  ensurePlatform();
+  removers.push(whenReady(() => runInitialize(options.initialize)));
   if (windowApi) {
     previousResolver = windowApi.getWindowContentResolver();
     windowApi.setWindowContentResolver(resolver);
@@ -484,7 +500,6 @@ export function runWindowsApp(options: WindowAppRunOptions) {
   if (Application.hasLaunched()) {
     bootstrap(reason);
   } else {
-    ensureShared(reason);
     Application.run();
   }
 }
