@@ -187,11 +187,12 @@ class NsNgRegistry {
   private disposeCurrent(options: NsNgDisposeOptions) {
     const reason = options.reason ?? 'hotreload';
     const run = this.current;
-    this.current = null;
     if (!run) {
       return;
     }
+    // Listeners read the run's windows and injectors through getWindows()/getApplications().
     this.emit('beforeDispose', { reason });
+    this.current = null;
     run.detach();
     run.disposeModules(reason);
     if (options.disposePlatform ?? true) {

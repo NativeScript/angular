@@ -80,3 +80,24 @@ describe('nsng.whenStable', () => {
     expect(done).toBe(true);
   });
 });
+
+describe('nsng beforeDispose', () => {
+  beforeEach(() => {
+    nsngRegistry.dispose();
+  });
+
+  it.each([
+    ['dispose()', () => nsngRegistry.dispose()],
+    ['a re-evaluated entry', () => nsngRegistry.register(run())],
+  ])('lets listeners read the disposed run through %s', (_, disposeRun) => {
+    const window = { window: null, componentRef: null, ref: appRef(never) };
+    nsngRegistry.register(run({ windows: () => [window] }));
+    const seen: unknown[] = [];
+    const off = nsngRegistry.on('beforeDispose', () => seen.push(...nsngRegistry.current!.windows()));
+
+    disposeRun();
+    off();
+
+    expect(seen).toEqual([window]);
+  });
+});
