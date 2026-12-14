@@ -1,5 +1,7 @@
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import type * as TS from 'typescript';
 import type { Plugin } from 'vite';
 
 export interface AngularTypeCheckRequest {
@@ -12,6 +14,8 @@ export interface AngularTypeCheckResult {
   failed: boolean;
   /** Formatted with file, line, column and a code frame; empty when there is nothing to report. */
   diagnostics: string;
+  /** The project's own declaration files the check read, `/// <reference path>` targets included. */
+  declarationFiles?: string[];
 }
 
 export interface AngularTypeCheckRunner {
@@ -70,8 +74,50 @@ export function createAngularTypeChecker(): (request: AngularTypeCheckRequest) =
     return {
       failed: ngc.exitCodeFromResult(diagnostics) !== 0,
       diagnostics: ngc.formatDiagnostics(diagnostics),
+      declarationFiles: program
+        .getTsProgram()
+        .getSourceFiles()
+        .map((sourceFile) => path.resolve(sourceFile.fileName))
+        .filter(isProjectDeclarationFile),
     };
   };
+}
+
+function isProjectDeclarationFile(fileName: string): boolean {
+  return /\.d\.[cm]?ts$/.test(fileName) && !/[\\/]node_modules[\\/]/.test(fileName);
+}
+
+function loadTypeScript(tsconfig: string): typeof TS | undefined {
+  for (const from of [tsconfig, import.meta.url]) {
+    try {
+      return createRequire(from)('typescript') as typeof TS;
+    } catch {
+      // Not resolvable from this base; try the next.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The type check's inputs that are not modules: `tsconfig`, every file in
+ * its `extends` chain, and the project's own declaration files it lists
+ * (`files` plus `include` matches).
+ */
+export function typeCheckConfigInputs(tsconfig: string): string[] {
+  const ts = loadTypeScript(tsconfig);
+  const inputs = new Set([path.resolve(tsconfig)]);
+  // A missing or unreadable tsconfig is reported by the type check itself.
+  const parsed = ts?.getParsedCommandLineOfConfigFile(tsconfig, undefined, {
+    ...ts.sys,
+    onUnRecoverableConfigFileDiagnostic: () => undefined,
+  });
+  // Set by getParsedCommandLineOfConfigFile, but typed only through CompilerOptions' index signature.
+  const configFile = parsed?.options.configFile as TS.TsConfigSourceFile | undefined;
+  for (const file of configFile?.extendedSourceFiles ?? []) inputs.add(path.resolve(file));
+  for (const file of parsed?.fileNames ?? []) {
+    if (isProjectDeclarationFile(file)) inputs.add(path.resolve(file));
+  }
+  return [...inputs];
 }
 
 interface WorkerReply {
@@ -129,7 +175,8 @@ export function createWorkerTypeCheckRunner(): AngularTypeCheckRunner {
  * `vite build` counterpart of Analog's dev-server type checking, which
  * Analog only performs under `vite serve`. The check starts in `buildStart`
  * and is awaited in `buildEnd`; errors fail the build (in `--watch`, only
- * that rebuild, so the watcher keeps going).
+ * that rebuild, so the watcher keeps going, and edits to the tsconfig or
+ * declaration files also trigger a rebuild).
  */
 export function angularBuildTypeCheckPlugin(opts: {
   tsconfig: string;
@@ -140,6 +187,7 @@ export function angularBuildTypeCheckPlugin(opts: {
   let runner: AngularTypeCheckRunner | undefined;
   let pending: Promise<AngularTypeCheckResult | Error> | undefined;
   let watchMode = false;
+  let lastDeclarationFiles: readonly string[] = [];
 
   const closeRunner = () => {
     runner?.close();
@@ -151,6 +199,11 @@ export function angularBuildTypeCheckPlugin(opts: {
     apply: 'build',
     buildStart() {
       watchMode = !!this.meta.watchMode;
+      if (watchMode) {
+        // Rolldown only watches modules in the bundle graph, and none of these are.
+        const inputs = new Set([...typeCheckConfigInputs(opts.tsconfig), ...lastDeclarationFiles]);
+        for (const file of inputs) this.addWatchFile(file);
+      }
       runner ??= (opts.createRunner ?? createWorkerTypeCheckRunner)();
       // Settled into a value so a build that fails before buildEnd leaves no unhandled rejection.
       pending = runner
@@ -164,6 +217,10 @@ export function angularBuildTypeCheckPlugin(opts: {
       const result = await check;
       if (result instanceof Error) {
         this.error(`Angular type check could not run: ${result.message}`);
+      }
+      if (watchMode && result.declarationFiles) {
+        lastDeclarationFiles = result.declarationFiles;
+        for (const file of lastDeclarationFiles) this.addWatchFile(file);
       }
       if (result.failed) {
         this.error(`TypeScript / Angular type errors:\n\n${result.diagnostics}`);
