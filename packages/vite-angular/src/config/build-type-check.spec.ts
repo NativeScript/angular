@@ -246,6 +246,31 @@ describe('angularBuildTypeCheckPlugin', () => {
     expect(ctx.warn).toHaveBeenCalledWith('warning NG8107');
   });
 
+  it('reports type errors as a warning with failOnError: false', async () => {
+    const ctx = hookContext();
+    const runner = fakeRunner({ failed: true, diagnostics: 'src/a.ts:1:7 - error TS2322: nope' });
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, failOnError: false, createRunner: () => runner }), ctx);
+
+    hooks.buildStart();
+    await hooks.buildEnd();
+    expect(ctx.error).not.toHaveBeenCalled();
+    expect(ctx.warn).toHaveBeenCalledWith(expect.stringContaining('src/a.ts:1:7 - error TS2322: nope'));
+  });
+
+  it('reports a check that could not run as a warning with failOnError: false', async () => {
+    const ctx = hookContext();
+    const runner: AngularTypeCheckRunner = {
+      check: vi.fn(async () => Promise.reject(new Error('no tsconfig'))),
+      close: vi.fn(),
+    };
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, failOnError: false, createRunner: () => runner }), ctx);
+
+    hooks.buildStart();
+    await hooks.buildEnd();
+    expect(ctx.error).not.toHaveBeenCalled();
+    expect(ctx.warn).toHaveBeenCalledWith('Angular type check could not run: no tsconfig');
+  });
+
   it('leaves a build that already failed alone', async () => {
     const ctx = hookContext();
     const runner = fakeRunner({ failed: true, diagnostics: 'x' });
