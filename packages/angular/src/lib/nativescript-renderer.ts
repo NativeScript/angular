@@ -21,6 +21,7 @@ import {
   View,
 } from '@nativescript/core';
 import { isKnownView } from './element-registry';
+import { addExternalStyles, ExternalStyleSheets, removeExternalStyles } from './external-styles';
 import { NAMESPACE_FILTERS } from './property-filter';
 import {
   APP_ROOT_VIEW,
@@ -117,12 +118,18 @@ function modifiesDom() {
   };
 }
 
+/** External styles load asynchronously and reload on their own, so they get a tag of their own. */
+function externalStyleTag(componentTag: string): string {
+  return `${componentTag}:external`;
+}
+
 @Injectable()
 export class NativeScriptRendererFactory implements RendererFactory2, OnDestroy {
   private componentRenderers = new Map<string, Renderer2>();
   /** Tags of the CSS added for each component, so one component's styles can be removed. */
   private styleTags = new Set<string>();
   private replacedComponents = new Set<string>();
+  private externalStyles = new Map<string, ExternalStyleSheets>();
   private defaultRenderer: Renderer2;
   // backwards compatibility with RadListView
   private rootView = inject(APP_ROOT_VIEW);
@@ -175,6 +182,7 @@ export class NativeScriptRendererFactory implements RendererFactory2, OnDestroy 
     if (type.styles.length) {
       this.styleTags.add(styleTag);
     }
+    let externalStylesId: string | undefined;
     if (type.encapsulation === ViewEncapsulation.None) {
       type.styles.map((s) => stripCssVarNamespace(s.toString())).forEach((v) => addStyleToCss(v, styleTag));
       renderer = this.defaultRenderer;
@@ -183,8 +191,18 @@ export class NativeScriptRendererFactory implements RendererFactory2, OnDestroy 
         renderer = new EmulatedRenderer(type, hostElement, styleTag);
       });
       (<EmulatedRenderer>renderer).applyToHost(hostElement);
+      // The dev server scopes emulated sheets to this id, which must match the attribute the renderer sets.
+      externalStylesId = type.id.replace(ATTR_SANITIZER, '_');
     }
 
+    const external = addExternalStyles(
+      type.getExternalStyles?.(externalStylesId),
+      externalStyleTag(styleTag),
+      stripCssVarNamespace,
+    );
+    if (external) {
+      this.externalStyles.set(type.id, external);
+    }
     this.componentRenderers.set(type.id, renderer);
     if (this.replacedComponents.delete(type.id)) {
       // Views already on screen keep the rules they matched until their CSS state is refreshed.
@@ -204,17 +222,24 @@ export class NativeScriptRendererFactory implements RendererFactory2, OnDestroy 
     if (this.styleTags.delete(styleTag)) {
       removeTaggedAdditionalCSS(styleTag);
     }
+    this.removeExternalStyles(componentId);
     this.replacedComponents.add(componentId);
   }
 
   ngOnDestroy() {
     this.styleTags.forEach((tag) => removeTaggedAdditionalCSS(tag));
     this.styleTags.clear();
+    this.externalStyles.forEach((_, componentId) => this.removeExternalStyles(componentId));
     this.componentRenderers.clear();
   }
 
   private styleTag(componentId: string) {
     return `${this.rootModuleID}:${componentId}`;
+  }
+
+  private removeExternalStyles(componentId: string) {
+    removeExternalStyles(this.externalStyles.get(componentId));
+    this.externalStyles.delete(componentId);
   }
 
   begin() {

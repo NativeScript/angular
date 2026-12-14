@@ -14,16 +14,18 @@ const nsng = (globalThis as any).nsng as NativeScriptAngularDevApi | undefined;
 
 ## Members
 
-| Member                 |                                                                                                                                     |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `apiVersion`           | `1`. Bumped on breaking changes; feature-detect on it.                                                                              |
-| `getApplications()`    | the applications the last `runNativeScriptAngularApp()` runs, with their role (`main`, `loading`, `shared`, `window`)               |
-| `getWindows()`         | the windows it renders in, with their root `ComponentRef` and application                                                           |
-| `dispose(options?)`    | tears down everything the last `runNativeScriptAngularApp()` created and removes its listeners                                      |
-| `reboot(options?)`     | destroys and bootstraps the running app again in place, with the same bootstrap functions                                           |
-| `whenStable(options?)` | resolves when the current run, or after `dispose()` the next one, finished bootstrapping and is stable                              |
-| `on(event, callback)`  | subscribes to `beforeDispose`, `bootstrapped`, `bootstrapFailed`, `windowAttached`, `windowClosed`; returns an unsubscribe function |
-| `refreshStyles()`      | re-applies CSS to the root view of every window                                                                                     |
+| Member                           |                                                                                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `apiVersion`                     | `1`. Bumped on breaking changes; feature-detect on it.                                                                              |
+| `getApplications()`              | the applications the last `runNativeScriptAngularApp()` runs, with their role (`main`, `loading`, `shared`, `window`)               |
+| `getWindows()`                   | the windows it renders in, with their root `ComponentRef` and application                                                           |
+| `dispose(options?)`              | tears down everything the last `runNativeScriptAngularApp()` created and removes its listeners                                      |
+| `reboot(options?)`               | destroys and bootstraps the running app again in place, with the same bootstrap functions                                           |
+| `whenStable(options?)`           | resolves when the current run, or after `dispose()` the next one, finished bootstrapping and is stable                              |
+| `on(event, callback)`            | subscribes to `beforeDispose`, `bootstrapped`, `bootstrapFailed`, `windowAttached`, `windowClosed`; returns an unsubscribe function |
+| `refreshStyles()`                | re-applies CSS to the root view of every window                                                                                     |
+| `setExternalStyleLoader(loader)` | sets how external runtime stylesheets are loaded                                                                                    |
+| `reloadExternalStyles(matches?)` | loads again the external stylesheets whose URL `matches` accepts                                                                    |
 
 ### `dispose({ reason?, disposePlatform? })`
 
@@ -39,6 +41,22 @@ Waits for the next run to start (after `dispose()`), for its bootstraps, then fo
 - No run started in time resolves to `{ error }`. This happens when the entry module threw before it called `runNativeScriptAngularApp()`, a syntax or top-level error made while editing.
 - A bootstrap still pending at the deadline resolves to `{ error }`.
 - Applications that are not stable at the deadline resolve to the bootstrap's result: a dev loop shouldn't stall on an app-level interval.
+
+### External runtime styles
+
+A dev server that compiles components for in-place HMR (Analog's `liveReload`, the Angular CLI's dev server) gives them URLs to load their styles from, through `RendererType2.getExternalStyles()`, instead of inline styles. On the web those URLs become `<link>` elements. NativeScript has no `<link>`, so the integration that turned them on supplies the loader:
+
+```ts
+nsng.setExternalStyleLoader((url) => fetchCssFromDevServer(url));
+```
+
+As on the web, an emulated component passes its id to `getExternalStyles()`, so the dev server returns CSS already scoped to it. Each component's external styles get their own CSS tag. They are applied once loaded, after the views exist, so every root view and modal root restyles then. Until a loader is set, they are skipped with one warning.
+
+When a stylesheet changes, ask for it again; the loader decides how to bypass caches:
+
+```ts
+nsng.reloadExternalStyles((url) => new URL(url, origin).pathname === changedPath);
+```
 
 ## HMR with it
 

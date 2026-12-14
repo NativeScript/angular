@@ -4,6 +4,7 @@ vi.mock('@angular/core', () => ({
 }));
 vi.mock('@nativescript/core', () => ({ Application: { getRootView: vi.fn() } }));
 vi.mock('./window', () => ({ restyleRootViews: vi.fn() }));
+vi.mock('./external-styles', () => ({ setExternalStyleLoader: vi.fn(), reloadExternalStyles: vi.fn() }));
 
 import { ApplicationRef } from '@angular/core';
 import { NsNgApplicationInfo, NsNgRun, nsngRegistry } from './dev-api';

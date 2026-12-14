@@ -6,6 +6,7 @@ import {
 } from '@angular/core';
 import type { NativeWindow, WindowContentRequest } from '@nativescript/core';
 import { publishComponentForest } from './component-forest';
+import { ExternalStyleLoader, reloadExternalStyles, setExternalStyleLoader } from './external-styles';
 import { restyleRootViews } from './window';
 
 export type NgModuleReason = 'hotreload' | 'applaunch' | 'appexit' | 'windowclose';
@@ -86,6 +87,19 @@ export interface NativeScriptAngularDevApi {
 
   /** Re-applies CSS to the root view of every window. */
   refreshStyles(): void;
+
+  /**
+   * Sets how external runtime stylesheets are loaded: the URLs a component's
+   * `RendererType2.getExternalStyles()` returns, which dev servers emit in place of inline
+   * styles so they can update them. Until one is set, those styles are not applied.
+   */
+  setExternalStyleLoader(loader: ExternalStyleLoader | null): void;
+
+  /**
+   * Loads again, through the loader, the external stylesheets of every rendered component
+   * that has a URL `matches` accepts; all of them when it is omitted.
+   */
+  reloadExternalStyles(matches?: (url: string) => boolean): void;
 }
 
 /** @internal - what `runNativeScriptAngularApp()` registers for the dev API to drive. */
@@ -270,6 +284,8 @@ export function publishDevApi() {
     whenStable: (options) => nsngRegistry.whenStable(options),
     on: (event, callback) => nsngRegistry.on(event, callback),
     refreshStyles: () => nsngRegistry.refreshStyles(),
+    setExternalStyleLoader,
+    reloadExternalStyles,
   };
   if (g.nsng && g.nsng !== api) {
     console.warn('[@nativescript/angular] globalThis.nsng was already defined. Is @nativescript/angular loaded twice?');
