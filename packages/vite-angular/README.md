@@ -33,7 +33,7 @@ Set `NS_VITE_ANGULAR_LIVE_RELOAD=0` to turn in-place component updates off; ever
 
 ## HMR
 
-With `ns run`, a template or style edit updates the component in place. An edit Angular can't apply in place reboots the app inside the running process, and the reboot keeps, per window:
+With `ns run`, a template or style edit updates the component in place, in an open dialog too. An edit Angular can't apply in place reboots the app inside the running process, and the reboot keeps, per window:
 
 - **The current route.** The rebooted app starts at its start route, and the saved URL is navigated to, without animation, once that initial navigation settles. Back returns to the start route.
 - **Open component dialogs**, reopened without animation with the edited component and the config they were opened with.
@@ -42,4 +42,4 @@ An edit whose entry module fails to evaluate leaves the running app untouched. A
 
 Analog serves component styles as external stylesheets while in-place updates are on. The runtime loads them from the dev server and reloads one when Vite reports it changed.
 
-The device side, `@nativescript/vite-angular/runtime`, is loaded by the dev server only under HMR; apps never import it. It drives `@nativescript/angular` through its `nsng` development API (`docs/dev-api.md` in the `@nativescript/angular` repository), so it needs an `@nativescript/angular` that publishes `nsng` with `setExternalStyleLoader`.
+The device side, `@nativescript/vite-angular/runtime`, is loaded by the dev server only under HMR; apps never import it. It drives `@nativescript/angular` through its `nsng` development API (`docs/dev-api.md` in the `@nativescript/angular` repository), so it needs an `@nativescript/angular` that publishes `nsng` with `setExternalStyleLoader`, and `NativeDialogRef.config` to reopen dialogs.

@@ -16,27 +16,28 @@ const ROOT_VIEW_WAIT_MS = 1000;
 // Module state, per window: kept until a rebooted app reopens the dialogs, so failed reboots keep them.
 const pending = new Map<string, PreservedDialog[]>();
 
+// Private on `NativeDialogRef` and on core's `View`: there is no public way to close a modal without its animation.
 interface DialogRefInternals {
-  componentInstance?: object;
-  /** `NativeDialogRef` does not expose the config it was opened with. */
-  _nativeModalRef?: {
-    _config?: NativeDialogConfig;
-    parentView?: { _modalAnimatedOptions?: boolean[] };
-  };
+  _nativeModalRef?: { parentView?: { _modalAnimatedOptions?: boolean[] } };
 }
 
 /** Saves the component dialogs open in the window's app, to reopen them after the reboot. */
 export function captureDialogs(key: string, injector: Injector): PreservedDialog[] {
   const open = injector.get(NativeDialog, null)?.openDialogs ?? [];
   const dialogs: PreservedDialog[] = [];
-  for (const ref of open as unknown as DialogRefInternals[]) {
-    const component = ref.componentInstance?.constructor as Type<unknown> | undefined;
-    const config = ref._nativeModalRef?._config;
+  for (const ref of open) {
+    const component = (ref.componentInstance as object | null | undefined)?.constructor as Type<unknown> | undefined;
     // Template dialogs have no component instance to reopen.
-    if (!component || component === Object || !config) {
+    if (!component || component === Object) {
       continue;
     }
-    suppressCloseAnimation(ref);
+    // Absent from older @nativescript/angular releases that the peer range still admits.
+    const config = ref.config as NativeDialogConfig | undefined;
+    if (!config) {
+      hmrLog(`cannot reopen dialog ${component.name}: NativeDialogRef has no config`);
+      continue;
+    }
+    suppressCloseAnimation(ref as unknown as DialogRefInternals);
     dialogs.push({ component, key: componentKey(component), config });
   }
   // A reboot before the last one reopened its dialogs keeps them.
