@@ -16,19 +16,27 @@ export function getWindowApi(): typeof Application | null {
 
 /**
  * @internal
- * Matches CSS again on every window's root view and the modals open over it.
+ * Every window's root view, each followed by the modals open over it.
  */
-export function restyleRootViews() {
+export function getRootViews(): View[] {
   const roots = getWindowApi()
     ?.getWindows()
     .map((w) => w.rootView) ?? [Application.getRootView()];
+  const views: View[] = [];
   for (const root of roots) {
-    if (!root) {
-      continue;
+    if (root) {
+      views.push(root, ...((root._getRootModalViews?.() ?? []) as View[]));
     }
-    root._onCssStateChange();
-    root._getRootModalViews?.().forEach((modal) => modal._onCssStateChange());
   }
+  return views;
+}
+
+/**
+ * @internal
+ * Matches CSS again on every window's root view and the modals open over it.
+ */
+export function restyleRootViews() {
+  getRootViews().forEach((view) => view._onCssStateChange());
 }
 
 /**

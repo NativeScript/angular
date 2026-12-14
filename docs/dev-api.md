@@ -73,3 +73,9 @@ For `@nativescript/webpack`'s angular hot loader and older integrations, these s
 | `__onLiveSyncCore()`                             | `nsng.refreshStyles()`                                  |
 
 They are published in development mode, like `nsng`. New integrations should use `nsng`.
+
+## Angular DevTools
+
+In development mode `@nativescript/angular` also publishes `ng.getComponentForest()` next to Angular's own `ng` debugging utilities. Angular DevTools builds its component tree from it when a framework provides one, instead of walking the DOM. It returns one tree per window root view and per open modal, holding the components and directives on screen; `nativeElement` is the NativeScript view.
+
+Other DevTools features call core utilities such as `ng.getDirectives` directly, and those test `instanceof Node` and `instanceof Text`, globals NativeScript does not define. A DevTools backend running in the app still has to provide them.
