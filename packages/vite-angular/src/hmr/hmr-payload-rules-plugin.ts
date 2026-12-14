@@ -77,6 +77,8 @@ export interface AngularHmrRulesState {
   compiledIds?: CompiledComponentIds;
   /** Vite URL of the app entry, the soft-reboot boundary. */
   entryUrl?: string;
+  /** Whether an edit of `file` reboots the app through the entry rather than updating in place. */
+  rebootsThroughEntry?(file: string): boolean;
   warn?(message: string): void;
 }
 
@@ -94,6 +96,10 @@ export function installAngularHmrRules(channel: HotChannelLike, state: AngularHm
   const originalSend = channel.send.bind(channel);
   channel.send = (...args: any[]) => {
     const payload = normalizeWsSendArgs(args);
+    // Analog full-reloads a component .ts edit it can't update in place; the rules plugin hands
+    // that edit back to Vite instead, which propagates it to the entry for a soft reboot.
+    const triggeredBy = fullReloadTrigger(payload);
+    if (triggeredBy && state.rebootsThroughEntry?.(triggeredBy)) return;
     const result = applyComponentUpdateRules(payload, {
       idBases: state.idBases,
       root: state.getRoot(),
@@ -158,6 +164,11 @@ function isEntryUpdate(payload: unknown, entryUrl: string | undefined): boolean 
   return (
     !!entryUrl && !!p && p.type === 'update' && !!p.updates?.some((u) => u.type === 'js-update' && u.path === entryUrl)
   );
+}
+
+function fullReloadTrigger(payload: unknown): string | undefined {
+  const p = payload as { type?: unknown; triggeredBy?: unknown } | null;
+  return !!p && p.type === 'full-reload' && typeof p.triggeredBy === 'string' ? p.triggeredBy : undefined;
 }
 
 function isPageReload(payload: unknown): boolean {
@@ -300,6 +311,11 @@ export function angularHmrPayloadRulesPlugins(options: AngularHmrPayloadRulesOpt
     return owner(file) || modules.some((mod) => [...mod.importers].some((importer) => owner(importer.file)));
   };
 
+  const rebootsThroughEntry = (file: string, modules: readonly EnvironmentModuleNode[] = []): boolean => {
+    const tsFile = toAppTsFile(file);
+    return (!!tsFile && stale.has(tsFile)) || isRootComponentEdit(toPosixPath(file), modules);
+  };
+
   let root: RootComponentFile | null | undefined;
   const getRoot = (): RootComponentFile | null => {
     if (root === undefined) {
@@ -345,15 +361,6 @@ export function angularHmrPayloadRulesPlugins(options: AngularHmrPayloadRulesOpt
         entryUrl = resolveProjectMainEntryPath(config.root);
       },
       configureServer(server) {
-        installAngularHmrRules(server.ws, {
-          idBases,
-          getRoot,
-          stale,
-          sentUpdates,
-          compiledIds,
-          entryUrl,
-          warn: (message) => server.config.logger.warn(message),
-        });
         // `enforce: 'pre'` registers this ahead of Analog's middleware.
         server.middlewares.use(createNgComponentGate(sentUpdates, compiledIds));
       },
@@ -398,6 +405,23 @@ export function angularHmrPayloadRulesPlugins(options: AngularHmrPayloadRulesOpt
     {
       name: 'ns-angular-hmr-rules-post',
       apply: 'serve',
+      configureServer: {
+        // Wraps `send` outside Analog's, which buffers payloads during a hot update and, when
+        // it holds a full reload, sends only that and drops the entry update.
+        order: 'post',
+        handler(server) {
+          installAngularHmrRules(server.ws, {
+            idBases,
+            getRoot,
+            stale,
+            sentUpdates,
+            compiledIds,
+            entryUrl,
+            rebootsThroughEntry: (file) => rebootsThroughEntry(file),
+            warn: (message) => server.config.logger.warn(message),
+          });
+        },
+      },
       hotUpdate: {
         order: 'post',
         handler(ctx: HotUpdateOptions) {
@@ -405,9 +429,12 @@ export function angularHmrPayloadRulesPlugins(options: AngularHmrPayloadRulesOpt
           const before = selfAcceptingBefore.get(ctx);
           selfAcceptingBefore.delete(ctx);
           if (!before) return;
-          const tsFile = toAppTsFile(ctx.file);
-          if (!(tsFile && stale.has(tsFile)) && !isRootComponentEdit(toPosixPath(ctx.file), ctx.modules)) return;
+          const modules = before.map(([mod]) => mod as EnvironmentModuleNode);
+          if (!rebootsThroughEntry(ctx.file, modules)) return;
           for (const [mod, value] of before) mod.isSelfAccepting = value;
+          // Analog answers an edit it full-reloads with no modules, which would stop Vite here.
+          const dropped = modules.filter((mod) => !ctx.modules.includes(mod));
+          if (dropped.length) return [...ctx.modules, ...dropped];
         },
       },
     },
