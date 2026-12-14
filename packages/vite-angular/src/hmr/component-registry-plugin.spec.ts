@@ -4,7 +4,12 @@ import {
   componentRegistrationCode,
   definedComponentClasses,
 } from './component-registry-plugin.js';
-import { COMPONENT_REGISTRY_SYMBOL, componentKey, latestComponent } from '../runtime/component-registry.js';
+import {
+  COMPONENT_KEYS_SYMBOL,
+  COMPONENT_REGISTRY_SYMBOL,
+  componentKey,
+  latestComponent,
+} from '../runtime/component-registry.js';
 
 const COMPILED = `import * as i0 from '@angular/core';
 export class HomeComponent {
@@ -38,14 +43,20 @@ describe('component registry plugin', () => {
     expect(code.startsWith(COMPILED)).toBe(true);
     const g = globalThis as unknown as Record<symbol, Map<string, unknown>>;
     delete g[COMPONENT_REGISTRY_SYMBOL];
+    delete g[COMPONENT_KEYS_SYMBOL];
     const registration = code.slice(COMPILED.length).replace('import.meta.hot', 'true');
-    new Function('HomeComponent', 'InnerComponent', registration)(class HomeComponent {}, class InnerComponent {});
+    const evaluate = new Function('HomeComponent', 'InnerComponent', registration);
+    class FirstHome {}
+    evaluate(FirstHome, class InnerComponent {});
+    evaluate(class HomeComponent {}, class InnerComponent {});
     expect([...g[COMPONENT_REGISTRY_SYMBOL].keys()]).toEqual([
       '/app/src/home.component.ts#HomeComponent',
       '/app/src/home.component.ts#InnerComponent',
     ]);
     const home = latestComponent('/app/src/home.component.ts#HomeComponent');
+    expect(home).not.toBe(FirstHome);
     expect(componentKey(home)).toBe('/app/src/home.component.ts#HomeComponent');
+    expect(componentKey(FirstHome)).toBe('/app/src/home.component.ts#HomeComponent');
   });
 
   it('leaves modules without components, declarations and packages alone', () => {

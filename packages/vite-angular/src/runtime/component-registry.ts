@@ -6,6 +6,13 @@
  */
 export const COMPONENT_REGISTRY_SYMBOL = Symbol.for('@nativescript/vite-angular:components');
 
+/**
+ * The key each registered class was registered under, old classes included: the edited
+ * module re-evaluates before the reboot that saves the open dialogs, so by then the
+ * registry no longer holds the class a dialog was opened with.
+ */
+export const COMPONENT_KEYS_SYMBOL = Symbol.for('@nativescript/vite-angular:component-keys');
+
 type Registry = Map<string, unknown>;
 
 function registry(): Registry {
@@ -13,14 +20,14 @@ function registry(): Registry {
   return (g[COMPONENT_REGISTRY_SYMBOL] ??= new Map());
 }
 
+function keys(): WeakMap<object, string> {
+  const g = globalThis as unknown as Record<symbol, WeakMap<object, string> | undefined>;
+  return (g[COMPONENT_KEYS_SYMBOL] ??= new WeakMap());
+}
+
 /** The registry key of a component class, if its module registered it. */
 export function componentKey(component: unknown): string | undefined {
-  for (const [key, value] of registry()) {
-    if (value === component) {
-      return key;
-    }
-  }
-  return undefined;
+  return typeof component === 'function' ? keys().get(component) : undefined;
 }
 
 /** The latest class registered under `key`. */
