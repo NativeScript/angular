@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ NativeDialog: class {} }));
 vi.mock('@nativescript/angular', () => ({ NativeDialog: mocks.NativeDialog }));
 
-import { COMPONENT_REGISTRY_SYMBOL } from './component-registry.js';
+import { COMPONENT_KEYS_SYMBOL, COMPONENT_REGISTRY_SYMBOL } from './component-registry.js';
 
 let dialogs: typeof import('./dialog.js');
 
@@ -26,9 +26,13 @@ function fakeInjector(open: unknown[] = []) {
 
 const loaded = () => ({ isLoaded: true }) as any;
 
-function components(): Map<string, unknown> {
-  const g = globalThis as unknown as Record<symbol, Map<string, unknown>>;
-  return (g[COMPONENT_REGISTRY_SYMBOL] ??= new Map());
+const DIALOG_KEY = '/app/dialog.component.ts#DialogComponent';
+
+/** What a module's registration code does when it evaluates. */
+function register(key: string, component: object) {
+  const g = globalThis as unknown as Record<symbol, Map<string, object> | WeakMap<object, string> | undefined>;
+  ((g[COMPONENT_REGISTRY_SYMBOL] ??= new Map()) as Map<string, object>).set(key, component);
+  ((g[COMPONENT_KEYS_SYMBOL] ??= new WeakMap()) as WeakMap<object, string>).set(component, key);
 }
 
 async function restore(key: string, injector: unknown, rootView = loaded) {
@@ -40,7 +44,9 @@ async function restore(key: string, injector: unknown, rootView = loaded) {
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.resetModules();
-  components().clear();
+  const g = globalThis as unknown as Record<symbol, unknown>;
+  delete g[COMPONENT_REGISTRY_SYMBOL];
+  delete g[COMPONENT_KEYS_SYMBOL];
   dialogs = await import('./dialog.js');
 });
 
@@ -48,13 +54,13 @@ afterEach(() => vi.useRealTimers());
 
 describe('dialog restore', () => {
   it('reopens open dialogs without animation, using the class its re-evaluated module registered', async () => {
-    components().set('/app/dialog.component.ts#DialogComponent', DialogComponent);
+    register(DIALOG_KEY, DialogComponent);
     const { ref, animated } = openDialog(DialogComponent, { data: { id: 1 }, nativeOptions: { fullscreen: true } });
     dialogs.captureDialogs('primary', fakeInjector([ref]).injector);
     expect(animated).toEqual([false]);
 
     class FreshDialogComponent {}
-    components().set('/app/dialog.component.ts#DialogComponent', FreshDialogComponent);
+    register(DIALOG_KEY, FreshDialogComponent);
     const { dialog, injector } = fakeInjector();
     await restore('primary', injector);
 
@@ -68,6 +74,19 @@ describe('dialog restore', () => {
       injector: undefined,
       nativeOptions: { fullscreen: true, animated: false },
     });
+  });
+
+  it('reopens with the edited class when the edited module re-evaluated before the dialogs were saved', async () => {
+    register(DIALOG_KEY, DialogComponent);
+    const { ref } = openDialog(DialogComponent, {});
+    class FreshDialogComponent {}
+    register(DIALOG_KEY, FreshDialogComponent);
+
+    dialogs.captureDialogs('primary', fakeInjector([ref]).injector);
+    const { dialog, injector } = fakeInjector();
+    await restore('primary', injector);
+
+    expect(dialog.open.mock.calls[0][0]).toBe(FreshDialogComponent);
   });
 
   it('reopens with the original class when its module never registered it', async () => {

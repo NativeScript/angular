@@ -2,6 +2,7 @@ import type { Plugin } from 'vite';
 
 // Keep in step with `runtime/component-registry.ts`.
 const REGISTRY_SYMBOL = '@nativescript/vite-angular:components';
+const KEYS_SYMBOL = '@nativescript/vite-angular:component-keys';
 const DEFINE_COMPONENT_RE = /ɵɵdefineComponent\(\s*\{\s*type:\s*([A-Za-z_$][\w$]*)/g;
 
 /** Component classes an Angular-compiled module defines, in order of appearance. */
@@ -15,12 +16,15 @@ export function componentRegistrationCode(moduleId: string, classNames: readonly
     return '';
   }
   const entries = classNames
-    .map(
-      (name) =>
-        `if (typeof ${name} !== 'undefined') __nsComponents.set(${JSON.stringify(`${moduleId}#${name}`)}, ${name});`,
-    )
+    .map((name) => {
+      const key = JSON.stringify(`${moduleId}#${name}`);
+      return `if (typeof ${name} !== 'undefined') { __nsComponents.set(${key}, ${name}); __nsComponentKeys.set(${name}, ${key}); }`;
+    })
     .join(' ');
-  return `\nif (import.meta.hot) { const __nsComponents = (globalThis[Symbol.for(${JSON.stringify(REGISTRY_SYMBOL)})] ??= new Map()); ${entries} }\n`;
+  return (
+    `\nif (import.meta.hot) { const __nsComponents = (globalThis[Symbol.for(${JSON.stringify(REGISTRY_SYMBOL)})] ??= new Map()); ` +
+    `const __nsComponentKeys = (globalThis[Symbol.for(${JSON.stringify(KEYS_SYMBOL)})] ??= new WeakMap()); ${entries} }\n`
+  );
 }
 
 /**
