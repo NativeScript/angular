@@ -4,9 +4,8 @@ import {
   NgModuleRef,
   ɵresetCompiledComponents as resetCompiledComponents,
 } from '@angular/core';
-import { Application } from '@nativescript/core';
 import type { NativeWindow, WindowContentRequest } from '@nativescript/core';
-import { getWindowApi } from './window';
+import { restyleRootViews } from './window';
 
 export type NgModuleReason = 'hotreload' | 'applaunch' | 'appexit' | 'windowclose';
 
@@ -237,12 +236,7 @@ class NsNgRegistry {
   }
 
   refreshStyles() {
-    const windows = getWindowApi()?.getWindows();
-    if (windows) {
-      windows.forEach((w) => w.rootView?._onCssStateChange());
-    } else {
-      Application.getRootView()?._onCssStateChange();
-    }
+    restyleRootViews();
   }
 }
 

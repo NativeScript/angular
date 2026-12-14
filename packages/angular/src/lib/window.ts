@@ -15,6 +15,23 @@ export function getWindowApi(): typeof Application | null {
 }
 
 /**
+ * @internal
+ * Matches CSS again on every window's root view and the modals open over it.
+ */
+export function restyleRootViews() {
+  const roots = getWindowApi()
+    ?.getWindows()
+    .map((w) => w.rootView) ?? [Application.getRootView()];
+  for (const root of roots) {
+    if (!root) {
+      continue;
+    }
+    root._onCssStateChange();
+    root._getRootModalViews?.().forEach((modal) => modal._onCssStateChange());
+  }
+}
+
+/**
  * The window a component tree is rendered in.
  *
  * Inside a window's tree it resolves to that window: windows bootstrapped through

@@ -3,7 +3,7 @@ vi.mock('@angular/core', () => ({
   ɵresetCompiledComponents: vi.fn(),
 }));
 vi.mock('@nativescript/core', () => ({ Application: { getRootView: vi.fn() } }));
-vi.mock('./window', () => ({ getWindowApi: () => null }));
+vi.mock('./window', () => ({ restyleRootViews: vi.fn() }));
 
 import { ApplicationRef } from '@angular/core';
 import { NsNgApplicationInfo, NsNgRun, nsngRegistry } from './dev-api';
