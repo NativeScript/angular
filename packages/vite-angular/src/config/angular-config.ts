@@ -2,7 +2,15 @@ import { mergeConfig, type UserConfig, type Plugin } from 'vite';
 import path from 'path';
 import fs from 'node:fs';
 import angular from '@analogjs/vite-plugin-angular';
-import { baseConfig, getCliFlags, getMonorepoWorkspaceRoot, resolveVerboseFlag } from '@nativescript/vite/framework';
+import {
+  baseConfig,
+  getCliFlags,
+  getMonorepoWorkspaceRoot,
+  getProjectTSConfigPath,
+  resolveTypeCheckMode,
+  resolveVerboseFlag,
+  type TypeCheckMode,
+} from '@nativescript/vite/framework';
 import '../flavor.js';
 import { angularComponentRegistryPlugin } from '../hmr/component-registry-plugin.js';
 import { angularHmrPayloadRulesPlugins } from '../hmr/hmr-payload-rules-plugin.js';
@@ -25,49 +33,9 @@ const angularLiveReloadDisabledByEnv: boolean = (() => {
   return v === '0' || v === 'false' || v === 'off' || v === 'no';
 })();
 
-/**
- * Parses an `NS_VITE_TYPECHECK` / `--env.typecheck` value with the vocabulary
- * @nativescript/vite's other flavors accept. Analog either fails the module on
- * a type error or skips the check, so `warn` turns checking on like `error`.
- */
-function parseTypeCheckSwitch(raw: unknown): boolean | undefined {
-  if (typeof raw === 'boolean') return raw;
-  if (typeof raw !== 'string') return undefined;
-  switch (raw.trim().toLowerCase()) {
-    case 'off':
-    case 'false':
-    case 'disabled':
-      return false;
-    case 'warn':
-    case 'warning':
-    case 'log':
-    case 'error':
-    case 'strict':
-    case 'true':
-      return true;
-    default:
-      return undefined;
-  }
-}
-
-/** As in @nativescript/vite, the CLI flag beats `NS_VITE_TYPECHECK`, which beats the option. */
-function resolveTypeCheck(option: boolean | undefined): boolean {
-  const flags = getCliFlags() ?? {};
-  return (
-    parseTypeCheckSwitch(flags.typecheck ?? flags['type-check'] ?? flags.typeCheck) ??
-    parseTypeCheckSwitch(process.env.NS_VITE_TYPECHECK) ??
-    option ??
-    true
-  );
-}
-
 const projectRoot = process.cwd();
-const tsConfigAppPath = path.resolve(projectRoot, 'tsconfig.app.json');
-const tsConfigPath = path.resolve(projectRoot, 'tsconfig.json');
-let tsConfig = tsConfigAppPath;
-if (!fs.existsSync(tsConfigAppPath) && fs.existsSync(tsConfigPath)) {
-  tsConfig = tsConfigPath;
-}
+// Analog needs a path even when the app has no tsconfig of its own.
+const tsConfig = getProjectTSConfigPath() ?? path.resolve(projectRoot, 'tsconfig.app.json');
 
 function normalizeAngularWatchPath(filePath: string): string {
   return filePath
@@ -166,7 +134,7 @@ function createAngularPlugins(opts: {
   hmrActive: boolean;
   fileReplacements?: AngularFileReplacement[];
   workspaceRoot?: string;
-  typeCheck: boolean;
+  typeCheck: TypeCheckMode;
 }): Plugin[] {
   const verbose = resolveVerboseFlag();
   const hmrAngularLiveReload = opts.hmrActive && !angularLiveReloadDisabledByEnv;
@@ -314,17 +282,24 @@ function createAngularPlugins(opts: {
       // payload rules translate them to the ids compiled components listen for.
       workspaceRoot: analogWorkspaceRoot,
       // One checker per mode. Analog's per-file check rejects a bad edit on
-      // the dev server; in `vite build` it would repeat what
+      // the dev server (it has no report-only setting, so `warn` runs it as
+      // well); in `vite build` it would repeat what
       // `angularBuildTypeCheckPlugin` checks across the whole program.
-      disableTypeChecking: !(opts.typeCheck && opts.hmrActive),
+      disableTypeChecking: !(opts.typeCheck !== 'off' && opts.hmrActive),
     }),
     ...(hmrAngularLiveReload ? angularHmrPayloadRulesPlugins({ workspaceRoot: analogWorkspaceRoot }) : []),
     ...(opts.hmrActive ? [angularComponentRegistryPlugin()] : []),
     // Analog turns off Vite's TypeScript transform; this strips files outside the Angular program.
     ...(opts.hmrActive ? [tsFallbackTransformPlugin({ verbose })] : []),
     angularUnlinkedPartialsGuardPlugin(),
-    ...(opts.typeCheck && !opts.hmrActive
-      ? [angularBuildTypeCheckPlugin({ tsconfig: tsConfig, fileReplacements: resolveFileReplacements() })]
+    ...(opts.typeCheck !== 'off' && !opts.hmrActive
+      ? [
+          angularBuildTypeCheckPlugin({
+            tsconfig: tsConfig,
+            fileReplacements: resolveFileReplacements(),
+            failOnError: opts.typeCheck === 'error',
+          }),
+        ]
       : []),
   ];
 }
@@ -359,12 +334,12 @@ export const angularConfig = ({
   /**
    * Report TypeScript and Angular template type errors: on the HMR dev server
    * Analog checks each edited file and rejects an edit with errors; `vite
-   * build` checks the whole program once and fails the build. Defaults to
-   * `true`.
-   * `NS_VITE_TYPECHECK` and `--env.typecheck` (`off`/`false`/`disabled`, or
-   * `error`/`true`) override it.
+   * build` checks the whole program once and fails the build (`'warn'`
+   * reports without failing it). `true` or `'error'` (the default), `'warn'`,
+   * or `false` / `'off'`. `--env.typecheck` and then `NS_VITE_TYPECHECK`
+   * override it, with the values and precedence of `@nativescript/vite`.
    */
-  typeCheck?: boolean;
+  typeCheck?: boolean | TypeCheckMode;
 }): UserConfig => {
   // From `mode`, not NODE_ENV: `vite build` sets NODE_ENV to production
   // before it loads the config.
@@ -374,7 +349,7 @@ export const angularConfig = ({
     hmrActive,
     fileReplacements,
     workspaceRoot,
-    typeCheck: resolveTypeCheck(typeCheck),
+    typeCheck: resolveTypeCheckMode(typeCheck),
   });
   const angularAliases: { find: RegExp; replacement: string }[] = [
     // Map Angular deep ESM paths to bare package ids
