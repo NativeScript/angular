@@ -1,4 +1,4 @@
-import type { Injector } from '@angular/core';
+import { type Injector, ɵresetCompiledComponents as resetCompiledComponents } from '@angular/core';
 import type { NativeScriptAngularDevApi, NsNgEvents } from '@nativescript/angular';
 import { Application, type View } from '@nativescript/core';
 import { captureDialogs, restoreDialogs } from './dialog.js';
@@ -56,6 +56,9 @@ export class HmrReboots {
   /** Before the dev client evaluates the entry again. */
   prepare(): void {
     this.current = createReboot();
+    // The entry's components get their ids while it evaluates, before its new run disposes
+    // the running app and resets them; ids left from that app would collide (NG0912).
+    resetCompiledComponents();
   }
 
   /** After the dev client evaluated the entry again. Never rejects. */

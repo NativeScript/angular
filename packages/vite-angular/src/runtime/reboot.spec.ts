@@ -5,7 +5,9 @@ const mocks = vi.hoisted(() => ({
   restoreRoute: vi.fn(() => Promise.resolve()),
   captureDialogs: vi.fn(),
   restoreDialogs: vi.fn(() => Promise.resolve()),
+  resetCompiledComponents: vi.fn(),
 }));
+vi.mock('@angular/core', () => ({ ɵresetCompiledComponents: mocks.resetCompiledComponents }));
 vi.mock('./route.js', () => ({ captureRoute: mocks.captureRoute, restoreRoute: mocks.restoreRoute }));
 vi.mock('./dialog.js', () => ({ captureDialogs: mocks.captureDialogs, restoreDialogs: mocks.restoreDialogs }));
 vi.mock('@nativescript/core', () => ({ Application: { getRootView: () => null } }));
@@ -40,6 +42,12 @@ describe('HmrReboots', () => {
     vi.clearAllMocks();
     nsng = fakeNsng();
     reboots = new HmrReboots(nsng as any);
+  });
+
+  it('clears the compiled component ids before the entry is evaluated again', () => {
+    reboots.prepare();
+
+    expect(mocks.resetCompiledComponents).toHaveBeenCalledTimes(1);
   });
 
   it('saves every window’s state when the running app is disposed for a reboot', () => {
