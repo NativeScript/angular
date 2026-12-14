@@ -13,7 +13,8 @@ function openDialog(component: unknown, config: Record<string, unknown> | undefi
   const animated = [true];
   const ref = {
     componentInstance: component ? new (component as new () => object)() : undefined,
-    _nativeModalRef: { _config: config, parentView: { _modalAnimatedOptions: animated } },
+    config,
+    _nativeModalRef: { parentView: { _modalAnimatedOptions: animated } },
   };
   return { ref, animated };
 }
@@ -81,6 +82,12 @@ describe('dialog restore', () => {
   it('skips template dialogs', async () => {
     const template = openDialog(undefined, {}).ref;
     expect(dialogs.captureDialogs('primary', fakeInjector([template]).injector)).toEqual([]);
+  });
+
+  it('skips a dialog whose ref has no config', async () => {
+    const { ref, animated } = openDialog(DialogComponent, undefined);
+    expect(dialogs.captureDialogs('primary', fakeInjector([ref]).injector)).toEqual([]);
+    expect(animated).toEqual([true]);
   });
 
   it('keeps unrestored dialogs when the next reboot finds none open', async () => {
