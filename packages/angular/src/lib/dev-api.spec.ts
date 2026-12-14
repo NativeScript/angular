@@ -1,19 +1,19 @@
-jest.mock('@angular/core', () => ({
+vi.mock('@angular/core', () => ({
   ApplicationRef: class ApplicationRef {},
-  ɵresetCompiledComponents: jest.fn(),
+  ɵresetCompiledComponents: vi.fn(),
 }));
-jest.mock('@nativescript/core', () => ({ Application: { getRootView: jest.fn() } }));
-jest.mock('./window', () => ({ getWindowApi: () => null }));
+vi.mock('@nativescript/core', () => ({ Application: { getRootView: vi.fn() } }));
+vi.mock('./window', () => ({ getWindowApi: () => null }));
 
 import { ApplicationRef } from '@angular/core';
 import { NsNgApplicationInfo, NsNgRun, nsngRegistry } from './dev-api';
 
 function run(overrides: Partial<NsNgRun> = {}): NsNgRun {
   return {
-    disposeModules: jest.fn(),
-    disposePlatform: jest.fn(),
-    bootstrap: jest.fn(),
-    detach: jest.fn(),
+    disposeModules: vi.fn(),
+    disposePlatform: vi.fn(),
+    bootstrap: vi.fn(),
+    detach: vi.fn(),
     settled: () => Promise.resolve({}),
     applications: () => [],
     windows: () => [],
@@ -63,7 +63,7 @@ describe('nsng.whenStable', () => {
 
   it('waits for the ApplicationRef of an NgModule app', async () => {
     let stable: () => void;
-    const whenStable = jest.fn(() => new Promise<void>((resolve) => (stable = resolve)));
+    const whenStable = vi.fn(() => new Promise<void>((resolve) => (stable = resolve)));
     const moduleRef = { injector: { get: () => appRef(whenStable) } };
     const apps = [{ role: 'main', ref: moduleRef }] as unknown as NsNgApplicationInfo[];
     nsngRegistry.register(run({ applications: () => apps }));
