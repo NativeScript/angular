@@ -47,17 +47,17 @@ export class NativeModalRef {
   private _isDismissed = false;
 
   constructor(
-    private _config: NativeDialogConfig,
+    readonly config: NativeDialogConfig,
     private _injector: Injector,
     @Optional() private location?: NSLocationStrategy,
   ) {
     const windowRoot = getDefaultRootView(this._injector.get(NATIVE_WINDOW, null));
     const nativeElement =
-      this._config.renderIn === 'root'
+      this.config.renderIn === 'root'
         ? windowRoot
-        : this._config.renderIn === 'viewContainerRef'
-          ? this._config.viewContainerRef?.element.nativeElement
-          : this._config.renderIn;
+        : this.config.renderIn === 'viewContainerRef'
+          ? this.config.viewContainerRef?.element.nativeElement
+          : this.config.renderIn;
     let parentView = nativeElement || windowRoot;
 
     if ((parentView instanceof AppHostView || parentView instanceof AppHostAsyncView) && parentView.ngAppRoot) {
@@ -87,7 +87,7 @@ export class NativeModalRef {
       const appRef = this._injector.get(ApplicationRef);
       this.detachedLoaderRef = createComponent(DetachedLoader, {
         environmentInjector: appRef.injector,
-        elementInjector: this._config.injector || this._config.viewContainerRef?.injector || this._injector,
+        elementInjector: this.config.injector || this.config.viewContainerRef?.injector || this._injector,
       });
       appRef.attachView(this.detachedLoaderRef.hostView);
     }
@@ -96,7 +96,7 @@ export class NativeModalRef {
 
   attachTemplatePortal<T>(portal: TemplatePortal<T>): EmbeddedViewRef<T> {
     this.startModalNavigation();
-    const vcRef = portal.viewContainerRef || this._config.viewContainerRef;
+    const vcRef = portal.viewContainerRef || this.config.viewContainerRef;
     this._generateDetachedContainer(vcRef);
     portal.viewContainerRef = this.detachedLoaderRef.instance.vc;
     const targetView = this._createHost();
@@ -125,7 +125,7 @@ export class NativeModalRef {
   }
 
   private _createHost(): View {
-    const host = this._config.host?.() ?? new GridLayout();
+    const host = this.config.host?.() ?? new GridLayout();
     if (host.parent && (typeof ngDevMode === 'undefined' || ngDevMode)) {
       throw Error('NativeDialogConfig.host must return a new view without a parent: it is presented as the modal.');
     }
@@ -170,12 +170,12 @@ export class NativeModalRef {
       modalView.on(eventName, forward);
     }
     modalView.once(View.shownModallyEvent, () => this.stateChanged.next({ state: 'opened' }));
-    const userOptions = this._config.nativeOptions || {};
+    const userOptions = this.config.nativeOptions || {};
     this.parentView.showModal(modalView, {
       context: null,
       ...userOptions,
       closeCallback: () => this._onDismissed(),
-      cancelable: !this._config.disableClose,
+      cancelable: !this.config.disableClose,
     });
     if (!didModalOpen(this.parentView, modalView)) {
       this._handleFailedOpen();

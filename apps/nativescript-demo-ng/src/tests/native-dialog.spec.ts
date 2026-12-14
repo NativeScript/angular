@@ -294,6 +294,18 @@ describe('native-dialog', () => {
     await closed;
   }, 15000);
 
+  it('exposes the config the dialog was opened with', async () => {
+    const host = await createHost();
+    const data = { id: 1 };
+    const ref = host.dialog.open(DialogContentComponent, { viewContainerRef: host.vcRef, data });
+    await firstValueFrom(ref.afterOpened());
+    expect(ref.config.data).toBe(data);
+    expect(ref.config.viewContainerRef).toBe(host.vcRef);
+    const closed = firstValueFrom(ref.afterClosed());
+    ref.close();
+    await closed;
+  }, 10000);
+
   it('merges templateContext into the template context', async () => {
     const host = await createHost();
     const ref = host.dialog.open(host.contextTemplate, {

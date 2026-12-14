@@ -1,6 +1,7 @@
 import { ComponentRef } from '@angular/core';
 import { Observable, Subject } from 'rxjs';
 import { filter, take } from 'rxjs/operators';
+import type { NativeDialogConfig } from './dialog-config';
 import { NativeModalRef } from './native-modal-ref';
 
 // Counter for unique dialog ids.
@@ -86,6 +87,11 @@ export class NativeDialogRef<T, R = any> {
       this.componentRef = null;
       _nativeModalRef.dispose();
     });
+  }
+
+  /** The configuration the dialog was opened with, defaults included. */
+  get config(): NativeDialogConfig {
+    return this._nativeModalRef.config;
   }
 
   /**
