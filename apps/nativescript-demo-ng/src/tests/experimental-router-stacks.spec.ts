@@ -1073,6 +1073,40 @@ describe('experimental router stacks on Frames', () => {
         },
         SPEC_TIMEOUT,
       );
+
+      it(
+        'goes back in the frame inside a page on a back press after returning to that page',
+        async () => {
+          const pressBack = () => Application.android.foregroundActivity.getOnBackPressedDispatcher().onBackPressed();
+          await setUp();
+          await start('/p/a');
+          expect(await router.navigateByUrl('/shell/a')).toBe(true);
+          await root.whenSettled();
+          const shell = one(ShellPage);
+          const nested = shell.nested.nativeElement;
+          const a = one(FramePageA);
+          await settledFrame(nested, a.page);
+          expect(await router.navigateByUrl('/shell/b/1')).toBe(true);
+          await root.whenSettled();
+          const b = one(FramePageB);
+          await settledFrame(nested, b.page);
+          expect(await router.navigateByUrl('/other')).toBe(true);
+          await root.whenSettled();
+          await settledFrame(frame, one(OtherPage).page);
+
+          pressBack();
+          await settledFrame(frame, shell.page);
+          await waitUntil(() => root.entries.length === 2);
+          expect(nested.currentPage).toBe(b.page);
+
+          pressBack();
+          await settledFrame(nested, a.page);
+          expect(frameUrls(shell.outlet)).toEqual(['/shell/a']);
+          expect(urls(root)).toEqual(['/p/a', '/shell/a']);
+          expect(frame.currentPage).toBe(shell.page);
+        },
+        SPEC_TIMEOUT,
+      );
     }
   });
 

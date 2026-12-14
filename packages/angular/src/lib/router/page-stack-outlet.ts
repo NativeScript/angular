@@ -18,15 +18,7 @@ import {
   ViewContainerRef,
 } from '@angular/core';
 import { ActivatedRoute, ChildrenOutletContexts, Data, PRIMARY_OUTLET, Router, Routes } from '@angular/router';
-import {
-  AndroidActivityBackPressedEventData,
-  Application,
-  Frame,
-  isAndroid,
-  NavigationEntry,
-  Page,
-  View,
-} from '@nativescript/core';
+import { Frame, isAndroid, NavigationEntry, Page, View } from '@nativescript/core';
 import { DetachedLoader } from '../cdk/detached-loader';
 import { NativeDialogRef } from '../cdk/dialog/dialog-ref';
 import { PageService } from '../cdk/frame-page/page.service';
@@ -60,9 +52,6 @@ if (!isKnownView('page-router-outlet')) {
  * two; past this, the transition is not coming and waiting longer only stalls the stack.
  */
 export const TRANSITION_TIMEOUT_MS = 10000;
-
-/** The outlet showing each frame, so that a back press can be handed to the outlet of another frame. */
-const outlets = new WeakMap<Frame, PageStackOutlet>();
 
 /** The dialog each stack is shown in; absent or `null` for the window's own content. */
 const presentedBy = new WeakMap<NavigationStack, unknown>();
@@ -169,10 +158,6 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     this.manager = manager;
     this.setActionBarVisibility(inject(new HostAttributeToken('actionBarVisibility'), { optional: true }));
     this.frame.on(Frame.navigatedToEvent, this.onFrameNavigatedTo);
-    outlets.set(this.frame, this);
-    if (isAndroid) {
-      Application.android.on(Application.android.activityBackPressedEvent, this.onBackPressed);
-    }
   }
 
   get isActivated(): boolean {
@@ -258,12 +243,6 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
     this.frame.off(View.loadedEvent, this.followSelection);
     this.selection?.selector.off(SELECTED_INDEX_CHANGED, this.onSelectedIndexChanged);
     this.selection = null;
-    if (outlets.get(this.frame) === this) {
-      outlets.delete(this.frame);
-    }
-    if (isAndroid) {
-      Application.android.off(Application.android.activityBackPressedEvent, this.onBackPressed);
-    }
     for (const settle of [...this.waits]) {
       settle();
     }
@@ -784,42 +763,13 @@ export class PageStackOutlet implements OnInit, OnDestroy, StackOutletHost {
    * Android lets a back press be refused before anything native happens. Every outlet hears the
    * press; only the one whose frame is about to go back answers.
    */
-  private readonly onBackPressed = (args: AndroidActivityBackPressedEventData) => {
-    if (this.destroyed || !this.stack || args.cancel || frameGoingBack(args) !== this.frame) {
-      return;
-    }
-    if (args.object instanceof View) {
-      // A dialog's back press: on Android 13+ core dismisses the dialog without asking the frames
-      // inside it. The frame shown in the dialog goes back first; at its root the dialog closes.
-      if (isInside(this.frame, args.object)) {
-        args.cancel = true;
-        if (this.allowsNativePop()) {
-          this.frame.goBack();
-        }
-      }
-      return;
-    }
-    if (!this.frame.isLoaded) {
-      // Core picked this frame because a navigation while it was covered made it the topmost one,
-      // but the user is looking at another frame: go back there instead.
-      const visible = visibleFrameGoingBack();
-      if (visible) {
-        args.cancel = true;
-        const outlet = outlets.get(visible);
-        if (!outlet || outlet.allowsNativePop()) {
-          visible.goBack();
-        }
-      }
-      return;
-    }
-    if (!this.allowsNativePop()) {
-      args.cancel = true;
-    }
-  };
-
-  private allowsNativePop(): boolean {
-    const stack = this.stack;
-    return !stack || this.entries().length === 0 || this.ngZone.run(() => stack.canNativePop(this));
+  /**
+   * The native frame this outlet shows.
+   *
+   * @internal
+   */
+  get nativeFrame(): Frame {
+    return this.frame;
   }
 
   /**
@@ -891,47 +841,4 @@ function runPendingFragmentTransaction(frame: Frame): void {
   } catch {
     // Not associated with a manager yet, or the manager is busy: nothing can be run now.
   }
-}
-
-function isInside(view: View, ancestor: View): boolean {
-  for (let current = view.parent; current; current = current.parent) {
-    if (current === ancestor) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** The innermost frame on screen that can go back. */
-function visibleFrameGoingBack(): Frame | undefined {
-  const frames = Frame._stack();
-  for (let index = frames.length - 1; index >= 0; index--) {
-    if (frames[index].isLoaded && frames[index].canGoBack()) {
-      return frames[index];
-    }
-  }
-  return undefined;
-}
-
-/**
- * The frame that `@nativescript/core` is about to send back for this press: the topmost frame if it
- * can go back; for the activity's back press, otherwise the nearest ancestor frame that can. A press
- * inside a modal only ever reaches the topmost frame (`View.onBackPressed`).
- */
-function frameGoingBack(args: AndroidActivityBackPressedEventData): Frame | undefined {
-  const top = Frame.topmost();
-  if (!top || top.canGoBack()) {
-    return top;
-  }
-  if (args.object instanceof View) {
-    return undefined;
-  }
-  let view = top.parent;
-  while (view) {
-    if (view instanceof Frame && view.canGoBack()) {
-      return view;
-    }
-    view = view.parent;
-  }
-  return undefined;
 }

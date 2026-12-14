@@ -212,6 +212,21 @@ export class NavigationManager {
     return Promise.resolve(false);
   }
 
+  /**
+   * Where a platform back (Android's back button) goes: the innermost frame with a page to go back
+   * to, looking from the active stack outwards through the stacks hosting it. It never leaves the
+   * top layer; `null` when nothing there can go back, which leaves the press to the platform.
+   */
+  nativeBackTarget(): { stack: NavigationStack; presenter: StackPresenter } | null {
+    for (let stack = this.active; stack; stack = stack.parent ?? undefined) {
+      const presenter = stack.nativeBackFrame();
+      if (presenter) {
+        return { stack, presenter };
+      }
+    }
+    return null;
+  }
+
   /** The stack named `name` that was used most recently, on screen or not. */
   find(name: string): NavigationStack | undefined {
     for (let index = this.activity.length - 1; index >= 0; index--) {

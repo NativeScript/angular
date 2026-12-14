@@ -336,4 +336,46 @@ describe('frames inside pages', () => {
     expect(h.stack.allEntries.length).toBe(4);
     expect(h.manager.stackForRoute(route)).toBe(h.stack);
   });
+
+  describe('the target of a platform back', () => {
+    it('is the frame inside the page after returning to that page, not the frame that went back', async () => {
+      await h.stack.navigateByUrl('/other');
+      await h.stack.navigateByUrl('/shell/a');
+      await h.stack.navigateByUrl('/shell/b/1');
+      await h.stack.navigateByUrl('/other');
+      await h.stack.back();
+      await flush();
+
+      const shell = h.stack.entries[1];
+      expect(h.manager.nativeBackTarget()).toEqual({ stack: h.stack, presenter: frameOf(shell) });
+    });
+
+    it("is the stack's own frame once the frame inside the page is at its first page", async () => {
+      await h.stack.navigateByUrl('/other');
+      await h.stack.navigateByUrl('/shell/a');
+      await flush();
+
+      expect(h.manager.nativeBackTarget()).toEqual({ stack: h.stack, presenter: h.host });
+    });
+
+    it('goes out to the stack hosting the active one when that one cannot go back', async () => {
+      await h.stack.navigateByUrl('/shell/a');
+      await h.stack.router.navigateByUrl('/shell/b/1/(tabs:y)');
+      await flush();
+      const [tabs] = h.stack.entries[0].children[1].embedded;
+      expect(h.manager.active).toBe(tabs);
+
+      expect(h.manager.nativeBackTarget()).toEqual({ stack: h.stack, presenter: frameOf(h.stack.entries[0]) });
+
+      await tabs.navigateByUrl('x');
+      expect(h.manager.nativeBackTarget()?.stack).toBe(tabs);
+    });
+
+    it('is nothing when no frame can go back', async () => {
+      await h.stack.navigateByUrl('/shell/a');
+      await flush();
+
+      expect(h.manager.nativeBackTarget()).toBeNull();
+    });
+  });
 });

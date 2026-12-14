@@ -4,6 +4,7 @@ import { FrameService } from '../legacy/frame.service';
 import { NSLocationStrategy } from '../legacy/router/ns-location-strategy';
 import { INPUT_BINDER, RoutedComponentInputBinder } from '../legacy/router/router-component-input-binder';
 import { RouterExtensions } from '../legacy/router/router-extensions';
+import { provideAndroidBackPress } from './android-back-press';
 import { NavigationManager } from './core/manager';
 import { provideStackRouter } from './core/provide';
 import { InertNSLocationStrategy } from './inert-location-strategy';
@@ -30,6 +31,7 @@ export function provideExperimentalNativeScriptRouter(
   );
   return makeEnvironmentProviders([
     provideStackRouter(routes, ...features),
+    provideAndroidBackPress(),
     { provide: NSLocationStrategy, useClass: InertNSLocationStrategy },
     {
       provide: RouterExtensions,

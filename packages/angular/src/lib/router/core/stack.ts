@@ -436,6 +436,19 @@ export class NavigationStack {
     return this.backToPreviousPage();
   }
 
+  /**
+   * What shows the frame a native back of this stack goes back in: the innermost frame of the current
+   * pages that has a page to go back to. `null` when no frame has one.
+   */
+  nativeBackFrame(): StackPresenter | null {
+    for (const entry of [...this.chain].reverse()) {
+      if (this.frameOf(entry).length > 1) {
+        return entry.frameHost ? entry.frameHost.childFrame : this.presenter;
+      }
+    }
+    return null;
+  }
+
   /** Whether some frame of the stack has a page to go back to. */
   canGoBackToPreviousPage(): boolean {
     return this.chain.some((entry) => this.frameOf(entry).length > 1);
