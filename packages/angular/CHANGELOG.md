@@ -1,3 +1,16 @@
+## 22.2.0 (2026-12-15)
+
+### 🚀 Features
+
+- **angular:** load external runtime styles through nsng ([#213](https://github.com/NativeScript/angular/pull/213))
+- **dev-api:** publish ng.getComponentForest for Angular DevTools ([#208](https://github.com/NativeScript/angular/pull/208))
+- **dialog:** present NativeDialog content through a stable container ([#201](https://github.com/NativeScript/angular/pull/201))
+- nsng dev API, NativeWindow support and bootstrapComponent ([#194](https://github.com/NativeScript/angular/pull/194))
+
+### 🩹 Fixes
+
+- **router:** activate a re-created page-router-outlet's route ([#196](https://github.com/NativeScript/angular/pull/196))
+
 ## 22.0.2 (2026-10-23)
 
 ### 🩹 Fixes
