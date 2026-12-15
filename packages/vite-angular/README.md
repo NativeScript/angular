@@ -48,7 +48,7 @@ export default defineConfig(({ mode }) =>
 );
 ```
 
-- `experimentalHMRRouteReplay`: once the rebooted app's initial navigation settles, its saved URL is navigated to, without animation. Back returns to the start route. To start the rebooted app at the route instead, without the start route under it, leave this off, keep the URL yourself (a global survives the reboot) and provide it as `START_PATH` from `@nativescript/angular`.
+- `experimentalHMRRouteReplay`: once the rebooted app's initial navigation settles, its saved URL is navigated to, without animation. Back returns to the start route. When that navigation fails, for example because the routed component's constructor or `ngOnInit` throws, the error goes to the app's `ErrorHandler`. To start the rebooted app at the route instead, without the start route under it, leave this off, keep the URL yourself (a global survives the reboot) and provide it as `START_PATH` from `@nativescript/angular`.
 - `experimentalHMRDialogRestoration`: open component dialogs are reopened without animation, with the config they were opened with. A dialog whose component was edited reopens with the edited class.
 
 A reboot whose bootstrap fails keeps the saved state for the next one.
