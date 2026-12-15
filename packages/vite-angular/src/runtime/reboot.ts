@@ -1,17 +1,35 @@
 import { type Injector, ɵresetCompiledComponents as resetCompiledComponents } from '@angular/core';
 import type { NativeScriptAngularDevApi, NsNgEvents } from '@nativescript/angular';
 import { Application, type View } from '@nativescript/core';
-import { captureDialogs, restoreDialogs } from './dialog.js';
 import { hmrWarn } from './log.js';
-import { captureRoute, restoreRoute } from './route.js';
 
 /** Resolved value of a settled reboot: `{ error }` when the rebooted app failed to bootstrap. */
 export type HmrRebootResult = void | { error: unknown };
 
-type BootstrappedRef = NsNgEvents['bootstrapped']['ref'];
 type EventWindow = NsNgEvents['bootstrapped']['window'];
 
-/** Bounds a restore, so a navigation or dialog that never settles can't stall the dev client. */
+/** One window of the app being disposed by a reboot, or of the app that replaced it. */
+export interface HmrRebootWindow {
+  /** Stable across reboots: `'primary'`, or the window's id. */
+  key: string;
+  window: EventWindow;
+  /** The root injector of the window's app. */
+  injector: Injector;
+  rootView(): View | null | undefined;
+}
+
+/**
+ * State carried across an HMR reboot. `capture` runs while the old app is still alive, for each of
+ * its windows; `restore` runs for each window of the new app once it bootstrapped. Hooks restore one
+ * after the other, in the order they were added.
+ */
+export interface HmrRebootHook {
+  name: string;
+  capture?(window: HmrRebootWindow): void;
+  restore?(window: HmrRebootWindow): Promise<void> | void;
+}
+
+/** Bounds the restore, so a navigation or dialog that never settles can't stall the dev client. */
 const RESTORE_TIMEOUT_MS = 10000;
 
 const PRIMARY = 'primary';
@@ -21,8 +39,13 @@ function windowKey(window: EventWindow): string {
   return !window || window.isPrimary ? PRIMARY : window.id;
 }
 
-function rootViewOf(window: EventWindow): () => View | null | undefined {
-  return () => (window ? window.rootView : Application.getRootView());
+function rebootWindow(window: EventWindow, injector: Injector): HmrRebootWindow {
+  return {
+    key: windowKey(window),
+    window,
+    injector,
+    rootView: () => (window ? window.rootView : Application.getRootView()),
+  };
 }
 
 interface Reboot {
@@ -40,17 +63,29 @@ function createReboot(): Reboot {
 }
 
 /**
- * Carries the route and open dialogs of every window across an entry-module reboot, through
- * `nsng` events. The re-evaluated entry's `runNativeScriptAngularApp()` disposes the running
- * app itself, so an entry that fails to evaluate leaves it running.
+ * Tracks entry-module reboots through `nsng` events, and runs the reboot hooks on them. The
+ * re-evaluated entry's `runNativeScriptAngularApp()` disposes the running app itself, so an entry
+ * that fails to evaluate leaves it running.
  */
 export class HmrReboots {
   private current: Reboot | null = null;
+  private readonly hooks: HmrRebootHook[] = [];
 
   constructor(private readonly api: NativeScriptAngularDevApi) {
     api.on('beforeDispose', ({ reason }) => reason === 'hotreload' && this.beforeDispose());
     api.on('bootstrapped', (event) => event.reason === 'hotreload' && this.bootstrapped(event));
     api.on('bootstrapFailed', ({ reason, error }) => reason === 'hotreload' && this.current?.finish({ error }));
+  }
+
+  /** A hook added under a name already in use replaces that hook, in its place. */
+  addHook(hook: HmrRebootHook): () => void {
+    const existing = this.hooks.findIndex((h) => h.name === hook.name);
+    if (existing >= 0) this.hooks[existing] = hook;
+    else this.hooks.push(hook);
+    return () => {
+      const index = this.hooks.indexOf(hook);
+      if (index >= 0) this.hooks.splice(index, 1);
+    };
   }
 
   /** Before the dev client evaluates the entry again. */
@@ -81,40 +116,40 @@ export class HmrReboots {
     if (this.current) {
       this.current.disposed = true;
     }
-    // A run whose bootstrap failed has no windows; the last good state is kept for the next one.
+    // A run whose bootstrap failed has no windows; hooks keep the last good state for the next one.
     for (const { window, ref } of this.api.getWindows()) {
       if (!ref) {
         continue;
       }
-      const key = windowKey(window);
-      this.guard('save the route', () => captureRoute(key, ref.injector));
-      this.guard('save the open dialogs', () => captureDialogs(key, ref.injector));
+      const win = rebootWindow(window, ref.injector);
+      for (const hook of [...this.hooks]) {
+        try {
+          hook.capture?.(win);
+        } catch (error) {
+          hmrWarn(`${hook.name}: could not save the state before the reboot.`, error);
+        }
+      }
     }
   }
 
-  private bootstrapped({ ref, window }: { ref: BootstrappedRef; window: EventWindow }): void {
+  private bootstrapped({ ref, window }: NsNgEvents['bootstrapped']): void {
     const reboot = this.current;
-    const injector: Injector = ref.injector;
-    const key = windowKey(window);
-    const restored = Promise.all([
-      restoreRoute(key, injector).catch((error) => hmrWarn('Could not restore the route.', error)),
-      restoreDialogs(key, injector, rootViewOf(window)).catch((error) =>
-        hmrWarn('Could not reopen the dialogs.', error),
-      ),
-    ]);
+    const win = rebootWindow(window, ref.injector);
+    const hooks = [...this.hooks];
+    const restored = (async () => {
+      for (const hook of hooks) {
+        try {
+          await hook.restore?.(win);
+        } catch (error) {
+          hmrWarn(`${hook.name}: could not restore the state after the reboot.`, error);
+        }
+      }
+    })();
     let timer: ReturnType<typeof setTimeout>;
     const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, RESTORE_TIMEOUT_MS)));
     void Promise.race([restored, timeout]).then(() => {
       clearTimeout(timer);
       reboot?.finish();
     });
-  }
-
-  private guard(what: string, fn: () => void): void {
-    try {
-      fn();
-    } catch (error) {
-      hmrWarn(`Could not ${what} before the reboot.`, error);
-    }
   }
 }

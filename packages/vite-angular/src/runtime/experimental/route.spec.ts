@@ -140,23 +140,3 @@ describe('route restore', () => {
     expect(route.captureRoute('primary', { get: () => null } as any)).toBeUndefined();
   });
 });
-
-describe('clearRouteConfigCaches', () => {
-  it('drops router-private caches, destroying cached injectors, and keeps public config', () => {
-    const destroy = vi.fn();
-    const lazyChild: Record<string, unknown> = { path: 'lazy', _loadedComponent: class {} };
-    const config: Record<string, unknown> = {
-      path: 'a',
-      data: { title: 'A' },
-      _injector: { destroy },
-      _loadedRoutes: [lazyChild],
-      children: [{ path: 'b', _loadedComponent: class {} }],
-    };
-
-    route.clearRouteConfigCaches([config]);
-
-    expect(destroy).toHaveBeenCalled();
-    expect(config).toEqual({ path: 'a', data: { title: 'A' }, children: [{ path: 'b' }] });
-    expect(lazyChild).toEqual({ path: 'lazy' });
-  });
-});

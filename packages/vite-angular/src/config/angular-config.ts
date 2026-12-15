@@ -12,7 +12,7 @@ import {
   type TypeCheckMode,
 } from '@nativescript/vite/framework';
 import '../flavor.js';
-import { angularComponentRegistryPlugin } from '../hmr/component-registry-plugin.js';
+import { angularExperimentalRestorationPlugin } from '../hmr/experimental-restoration-plugin.js';
 import { angularHmrPayloadRulesPlugins } from '../hmr/hmr-payload-rules-plugin.js';
 import { angularUnlinkedPartialsGuardPlugin } from './unlinked-partials-guard.js';
 import { stripJsComments } from './strip-js-comments.js';
@@ -135,6 +135,8 @@ function createAngularPlugins(opts: {
   fileReplacements?: AngularFileReplacement[];
   workspaceRoot?: string;
   typeCheck: TypeCheckMode;
+  experimentalHMRRouteRestoration?: boolean;
+  experimentalHMRDialogRestoration?: boolean;
 }): Plugin[] {
   const verbose = resolveVerboseFlag();
   const hmrAngularLiveReload = opts.hmrActive && !angularLiveReloadDisabledByEnv;
@@ -289,7 +291,15 @@ function createAngularPlugins(opts: {
       disableTypeChecking: !(opts.typeCheck !== 'off' && opts.hmrActive),
     }),
     ...(hmrAngularLiveReload ? angularHmrPayloadRulesPlugins({ workspaceRoot: analogWorkspaceRoot }) : []),
-    ...(opts.hmrActive ? [angularComponentRegistryPlugin()] : []),
+    ...(opts.hmrActive
+      ? [
+          angularExperimentalRestorationPlugin({
+            route: !!opts.experimentalHMRRouteRestoration,
+            dialog: !!opts.experimentalHMRDialogRestoration,
+            idBases: [analogWorkspaceRoot, process.cwd()],
+          }),
+        ].filter((plugin): plugin is Plugin => !!plugin)
+      : []),
     // Analog turns off Vite's TypeScript transform; this strips files outside the Angular program.
     ...(opts.hmrActive ? [tsFallbackTransformPlugin({ verbose })] : []),
     angularUnlinkedPartialsGuardPlugin(),
@@ -310,6 +320,8 @@ export const angularConfig = ({
   fileReplacements,
   workspaceRoot,
   typeCheck,
+  experimentalHMRRouteRestoration,
+  experimentalHMRDialogRestoration,
 }: {
   mode: string;
   /**
@@ -341,6 +353,16 @@ export const angularConfig = ({
    * override it, with the values and precedence of `@nativescript/vite`.
    */
   typeCheck?: boolean | TypeCheckMode;
+  /**
+   * Experimental: after an HMR reboot, navigate each window back to the route it was on, by
+   * replaying its URL on top of the app's start route.
+   */
+  experimentalHMRRouteRestoration?: boolean;
+  /**
+   * Experimental: after an HMR reboot, reopen the component dialogs that were open, with their
+   * edited classes and the config they were opened with.
+   */
+  experimentalHMRDialogRestoration?: boolean;
 }): UserConfig => {
   // From `mode`, not NODE_ENV: `vite build` sets NODE_ENV to production
   // before it loads the config.
@@ -351,6 +373,8 @@ export const angularConfig = ({
     fileReplacements,
     workspaceRoot,
     typeCheck: resolveTypeCheckMode(typeCheck),
+    experimentalHMRRouteRestoration,
+    experimentalHMRDialogRestoration,
   });
   const angularAliases: { find: RegExp; replacement: string }[] = [
     // Map Angular deep ESM paths to bare package ids
