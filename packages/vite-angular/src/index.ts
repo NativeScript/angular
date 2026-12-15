@@ -4,4 +4,4 @@
  */
 import './flavor.js';
 
-export { angularConfig, type AngularFileReplacement } from './config/angular-config.js';
+export { angularConfig, type AngularFileReplacement, type HmrTypeCheck } from './config/angular-config.js';

@@ -178,3 +178,32 @@ describe('angularConfig build type check', () => {
     ]);
   });
 });
+
+describe('angularConfig hmrTypeCheck', () => {
+  function serveCheckers(...args: Parameters<typeof angularConfig>) {
+    const plugins = (angularConfig(...args).plugins ?? []).flat() as { name?: string; apply?: unknown }[];
+    return plugins.filter((p) => p?.name === 'ns-angular-serve-type-check');
+  }
+
+  it('leaves the dev server to Analog’s per-file check by default', () => {
+    hmr();
+    expect(serveCheckers({ mode: 'development' })).toHaveLength(0);
+    expect(analogDisableTypeChecking({ mode: 'development', hmrTypeCheck: 'file' })).toBe(false);
+  });
+
+  it('checks the whole program on the dev server instead of Analog with program', () => {
+    hmr();
+    const plugins = serveCheckers({ mode: 'development', hmrTypeCheck: 'program' });
+    expect(plugins).toHaveLength(1);
+    expect(plugins[0].apply).toBe('serve');
+    expect(analogDisableTypeChecking({ mode: 'development', hmrTypeCheck: 'program' })).toBe(true);
+  });
+
+  it('runs no checker with program when type checking is off, or outside HMR', () => {
+    hmr();
+    expect(serveCheckers({ mode: 'development', hmrTypeCheck: 'program', typeCheck: false })).toHaveLength(0);
+    vi.mocked(getCliFlags).mockImplementation(() => ({}));
+    expect(typeCheckers({ mode: 'development', hmrTypeCheck: 'program' })).toEqual({ analog: false, build: 1 });
+    expect(serveCheckers({ mode: 'development', hmrTypeCheck: 'program' })).toHaveLength(0);
+  });
+});
