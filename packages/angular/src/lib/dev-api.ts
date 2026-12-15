@@ -5,6 +5,7 @@ import {
   ɵresetCompiledComponents as resetCompiledComponents,
 } from '@angular/core';
 import type { NativeWindow, WindowContentRequest } from '@nativescript/core';
+import { publishComponentForest } from './component-forest';
 import { restyleRootViews } from './window';
 
 export type NgModuleReason = 'hotreload' | 'applaunch' | 'appexit' | 'windowclose';
@@ -287,4 +288,6 @@ export function publishDevApi() {
   // Core calls this on livesync. Its default reloads the page, which would bypass Angular:
   // every other change is applied by re-running the entry module.
   g.__onLiveSyncCore = () => nsngRegistry.refreshStyles();
+
+  publishComponentForest();
 }

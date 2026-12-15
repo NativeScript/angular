@@ -16,19 +16,40 @@ export function getWindowApi(): typeof Application | null {
 
 /**
  * @internal
+ * Every window's root view, each followed by the modals open over it.
+ */
+export function getRootViews(): View[] {
+  const windows = getWindowApi()?.getWindows();
+  const roots = (windows?.map((w) => w.rootView) ?? [Application.getRootView()]).filter((root): root is View => !!root);
+  // Core keeps a single list of the open modals for the whole application.
+  const modals = (roots[0]?._getRootModalViews?.() ?? []) as View[];
+  if (!windows) {
+    return [...roots, ...modals];
+  }
+  const views: View[] = [];
+  const placed = new Set<View>();
+  for (const window of windows) {
+    if (!window.rootView) {
+      continue;
+    }
+    views.push(window.rootView);
+    for (const modal of modals) {
+      if (modal.getNativeWindow?.() === window) {
+        views.push(modal);
+        placed.add(modal);
+      }
+    }
+  }
+  views.push(...modals.filter((modal) => !placed.has(modal)));
+  return views;
+}
+
+/**
+ * @internal
  * Matches CSS again on every window's root view and the modals open over it.
  */
 export function restyleRootViews() {
-  const roots = getWindowApi()
-    ?.getWindows()
-    .map((w) => w.rootView) ?? [Application.getRootView()];
-  for (const root of roots) {
-    if (!root) {
-      continue;
-    }
-    root._onCssStateChange();
-    root._getRootModalViews?.().forEach((modal) => modal._onCssStateChange());
-  }
+  getRootViews().forEach((view) => view._onCssStateChange());
 }
 
 /**
