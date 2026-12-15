@@ -22,6 +22,8 @@ export function angularUnlinkedPartialsGuardPlugin(): Plugin {
       unlinked.clear();
     },
     transform: {
+      // Analog links in an `order: 'post'` transform; the guard must see its output.
+      order: 'post',
       filter: { id: JS_ID, code: PARTIAL_DECLARATION },
       handler(_code, id) {
         if (!DEFINES_PARTIAL_FUNCTIONS.test(id)) unlinked.add(id);
