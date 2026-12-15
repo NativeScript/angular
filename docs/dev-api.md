@@ -14,16 +14,18 @@ const nsng = (globalThis as any).nsng as NativeScriptAngularDevApi | undefined;
 
 ## Members
 
-| Member                 |                                                                                                                                     |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `apiVersion`           | `1`. Bumped on breaking changes; feature-detect on it.                                                                              |
-| `getApplications()`    | the applications the last `runNativeScriptAngularApp()` runs, with their role (`main`, `loading`, `shared`, `window`)               |
-| `getWindows()`         | the windows it renders in, with their root `ComponentRef` and application                                                           |
-| `dispose(options?)`    | tears down everything the last `runNativeScriptAngularApp()` created and removes its listeners                                      |
-| `reboot(options?)`     | destroys and bootstraps the running app again in place, with the same bootstrap functions                                           |
-| `whenStable(options?)` | resolves when the current run, or after `dispose()` the next one, finished bootstrapping and is stable                              |
-| `on(event, callback)`  | subscribes to `beforeDispose`, `bootstrapped`, `bootstrapFailed`, `windowAttached`, `windowClosed`; returns an unsubscribe function |
-| `refreshStyles()`      | re-applies CSS to the root view of every window                                                                                     |
+| Member                           |                                                                                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `apiVersion`                     | `1`. Bumped on breaking changes; feature-detect on it.                                                                              |
+| `getApplications()`              | the applications the last `runNativeScriptAngularApp()` runs, with their role (`main`, `loading`, `shared`, `window`)               |
+| `getWindows()`                   | the windows it renders in, with their root `ComponentRef` and application                                                           |
+| `dispose(options?)`              | tears down everything the last `runNativeScriptAngularApp()` created and removes its listeners                                      |
+| `reboot(options?)`               | destroys and bootstraps the running app again in place, with the same bootstrap functions                                           |
+| `whenStable(options?)`           | resolves when the current run, or after `dispose()` the next one, finished bootstrapping and is stable                              |
+| `on(event, callback)`            | subscribes to `beforeDispose`, `bootstrapped`, `bootstrapFailed`, `windowAttached`, `windowClosed`; returns an unsubscribe function |
+| `refreshStyles()`                | re-applies CSS to the root view of every window                                                                                     |
+| `setExternalStyleLoader(loader)` | sets how external runtime stylesheets are loaded                                                                                    |
+| `reloadExternalStyles(matches?)` | loads again the external stylesheets whose URL `matches` accepts                                                                    |
 
 ### `dispose({ reason?, disposePlatform? })`
 
@@ -40,6 +42,22 @@ Waits for the next run to start (after `dispose()`), for its bootstraps, then fo
 - A bootstrap still pending at the deadline resolves to `{ error }`.
 - Applications that are not stable at the deadline resolve to the bootstrap's result: a dev loop shouldn't stall on an app-level interval.
 
+### External runtime styles
+
+A dev server that compiles components for in-place HMR (Analog's `liveReload`, the Angular CLI's dev server) gives them URLs to load their styles from, through `RendererType2.getExternalStyles()`, instead of inline styles. On the web those URLs become `<link>` elements. NativeScript has no `<link>`, so the integration that turned them on supplies the loader:
+
+```ts
+nsng.setExternalStyleLoader((url) => fetchCssFromDevServer(url));
+```
+
+As on the web, an emulated component passes its id to `getExternalStyles()`, so the dev server returns CSS already scoped to it. Each component's external styles get their own CSS tag. They are applied once loaded, after the views exist, so every root view and modal root restyles then. Until a loader is set, they are skipped with one warning.
+
+When a stylesheet changes, ask for it again; the loader decides how to bypass caches:
+
+```ts
+nsng.reloadExternalStyles((url) => new URL(url, origin).pathname === changedPath);
+```
+
 ## HMR with it
 
 An entry-module HMR cycle:
@@ -54,6 +72,8 @@ const { error } = await nsng.whenStable();
 The re-run calls `platform` again when the platform was disposed, but not `initialize`: that runs once per JS context, so SDKs set up there stay set up.
 
 State to keep across the reboot (the current route, open dialogs, caches) is read before `dispose()`, through `on('beforeDispose')` and the injectors returned by `getApplications()` / `getWindows()`, and restored on `on('bootstrapped')`, for each window. That logic belongs to the integration, not to `@nativescript/angular`.
+
+Open dialogs are listed by `NativeDialog.openDialogs` in a window's injector. Each `NativeDialogRef` has the `componentInstance` it shows and the `config` it was opened with, enough to open the same component again in the next run (without the `viewContainerRef` and `injector`, which belong to the disposed run).
 
 Keep that state until a run bootstraps successfully. After a failed bootstrap the run is still registered, so the next edit's `dispose()` raises `beforeDispose` again, but `getApplications()` is empty: an integration that reads its state there would replace the last good state with nothing.
 

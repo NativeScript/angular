@@ -4,6 +4,7 @@ vi.mock('@angular/core', () => ({
 }));
 vi.mock('@nativescript/core', () => ({ Application: { getRootView: vi.fn() } }));
 vi.mock('./window', () => ({ restyleRootViews: vi.fn() }));
+vi.mock('./external-styles', () => ({ setExternalStyleLoader: vi.fn(), reloadExternalStyles: vi.fn() }));
 
 import { ApplicationRef } from '@angular/core';
 import { NsNgApplicationInfo, NsNgRun, nsngRegistry } from './dev-api';
@@ -77,5 +78,26 @@ describe('nsng.whenStable', () => {
     stable();
     await pending;
     expect(done).toBe(true);
+  });
+});
+
+describe('nsng beforeDispose', () => {
+  beforeEach(() => {
+    nsngRegistry.dispose();
+  });
+
+  it.each([
+    ['dispose()', () => nsngRegistry.dispose()],
+    ['a re-evaluated entry', () => nsngRegistry.register(run())],
+  ])('lets listeners read the disposed run through %s', (_, disposeRun) => {
+    const window = { window: null, componentRef: null, ref: appRef(never) };
+    nsngRegistry.register(run({ windows: () => [window] }));
+    const seen: unknown[] = [];
+    const off = nsngRegistry.on('beforeDispose', () => seen.push(...nsngRegistry.current!.windows()));
+
+    disposeRun();
+    off();
+
+    expect(seen).toEqual([window]);
   });
 });

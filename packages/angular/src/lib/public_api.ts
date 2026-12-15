@@ -53,6 +53,7 @@ export type {
   NsNgEvents,
   NsNgWindowInfo,
 } from './dev-api';
+export type { ExternalStyleLoader } from './external-styles';
 export {
   AppLaunchView,
   AppRunOptions,
