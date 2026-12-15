@@ -16,10 +16,4 @@ registerFrameworkFlavor({
     verifyTransform: (module) => verifyAngularComponentOutput(module),
     gatedEvents: [ANGULAR_COMPONENT_UPDATE_EVENT],
   },
-  // On watch-mode rebuilds the Angular compiler may not re-emit ɵfac for cached files, so the
-  // JIT compiler must be available in dev as a fallback for TypeScript's `__decorate` output.
-  bootImports: ({ isDevMode }) =>
-    isDevMode
-      ? "import { publishFacade as __nsPublishAngularCompilerFacade } from '@angular/compiler';\n__nsPublishAngularCompilerFacade(globalThis);\n"
-      : '',
 });

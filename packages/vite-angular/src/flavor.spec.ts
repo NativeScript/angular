@@ -15,14 +15,6 @@ describe('angular flavor', () => {
     expect(flavor?.server?.gatedEvents).toEqual(['angular:component-update']);
   });
 
-  it('loads the JIT compiler facade in dev builds only', () => {
-    const flavor = getFrameworkFlavor('angular')!;
-    expect(flavor.bootImports?.({ platform: 'ios', isDevMode: true, hmrActive: false })).toContain(
-      "from '@angular/compiler'",
-    );
-    expect(flavor.bootImports?.({ platform: 'ios', isDevMode: false, hmrActive: false })).toBe('');
-  });
-
   it('declares the flavor and its build dependency for nativescript-vite init', async () => {
     const pkg = (await import('../package.json', { with: { type: 'json' } })).default as any;
     expect(pkg.nativescript.vite.flavor).toBe('angular');
