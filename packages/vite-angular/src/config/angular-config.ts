@@ -18,6 +18,7 @@ import { angularUnlinkedPartialsGuardPlugin } from './unlinked-partials-guard.js
 import { stripJsComments } from './strip-js-comments.js';
 import { tsFallbackTransformPlugin } from './ts-fallback-transform.js';
 import { angularBuildTypeCheckPlugin } from './build-type-check.js';
+import { angularServeTypeCheckPlugin } from './serve-type-check.js';
 
 /**
  * In-place component HMR opt-out (`NS_VITE_ANGULAR_LIVE_RELOAD=0`).
@@ -130,15 +131,19 @@ export interface AngularFileReplacement {
   ssr?: string;
 }
 
+export type HmrTypeCheck = 'file' | 'program';
+
 function createAngularPlugins(opts: {
   hmrActive: boolean;
   fileReplacements?: AngularFileReplacement[];
   workspaceRoot?: string;
   typeCheck: TypeCheckMode;
+  hmrTypeCheck?: HmrTypeCheck;
   experimentalHMRRouteRestoration?: boolean;
   experimentalHMRDialogRestoration?: boolean;
 }): Plugin[] {
   const verbose = resolveVerboseFlag();
+  const programCheckOnServe = opts.hmrActive && opts.typeCheck !== 'off' && opts.hmrTypeCheck === 'program';
   const hmrAngularLiveReload = opts.hmrActive && !angularLiveReloadDisabledByEnv;
   const assetToComponents = new Map<string, Set<string>>();
   const componentToAssets = new Map<string, Set<string>>();
@@ -286,9 +291,9 @@ function createAngularPlugins(opts: {
       workspaceRoot: analogWorkspaceRoot,
       // One checker per mode. Analog's per-file check rejects a bad edit on
       // the dev server (it has no report-only setting, so `warn` runs it as
-      // well); in `vite build` it would repeat what
-      // `angularBuildTypeCheckPlugin` checks across the whole program.
-      disableTypeChecking: !(opts.typeCheck !== 'off' && opts.hmrActive),
+      // well); in `vite build`, and on the dev server with `hmrTypeCheck:
+      // 'program'`, it would repeat the whole-program check.
+      disableTypeChecking: !(opts.typeCheck !== 'off' && opts.hmrActive) || programCheckOnServe,
     }),
     ...(hmrAngularLiveReload ? angularHmrPayloadRulesPlugins({ workspaceRoot: analogWorkspaceRoot }) : []),
     ...(opts.hmrActive
@@ -303,6 +308,9 @@ function createAngularPlugins(opts: {
     // Analog turns off Vite's TypeScript transform; this strips files outside the Angular program.
     ...(opts.hmrActive ? [tsFallbackTransformPlugin({ verbose })] : []),
     angularUnlinkedPartialsGuardPlugin(),
+    ...(programCheckOnServe
+      ? [angularServeTypeCheckPlugin({ tsconfig: tsConfig, fileReplacements: resolveFileReplacements() })]
+      : []),
     ...(opts.typeCheck !== 'off' && !opts.hmrActive
       ? [
           angularBuildTypeCheckPlugin({
@@ -320,6 +328,7 @@ export const angularConfig = ({
   fileReplacements,
   workspaceRoot,
   typeCheck,
+  hmrTypeCheck,
   experimentalHMRRouteRestoration,
   experimentalHMRDialogRestoration,
 }: {
@@ -354,6 +363,13 @@ export const angularConfig = ({
    */
   typeCheck?: boolean | TypeCheckMode;
   /**
+   * How the HMR dev server type-checks, when `typeCheck` is on. `'file'` (the default): Analog
+   * checks each file it compiles and rejects an edit with type errors. `'program'`: the whole
+   * program is checked after each save, on a worker thread, and type errors are reported in the
+   * terminal without blocking HMR, including errors an edit causes in files it didn't touch.
+   */
+  hmrTypeCheck?: HmrTypeCheck;
+  /**
    * Experimental: after an HMR reboot, navigate each window back to the route it was on, by
    * replaying its URL on top of the app's start route.
    */
@@ -373,6 +389,7 @@ export const angularConfig = ({
     fileReplacements,
     workspaceRoot,
     typeCheck: resolveTypeCheckMode(typeCheck),
+    hmrTypeCheck,
     experimentalHMRRouteRestoration,
     experimentalHMRDialogRestoration,
   });

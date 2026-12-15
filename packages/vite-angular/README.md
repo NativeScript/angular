@@ -19,17 +19,18 @@ import { angularConfig } from '@nativescript/vite-angular';
 export default defineConfig(({ mode }) => angularConfig({ mode }));
 ```
 
-`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, experimentalHMRRouteRestoration?, experimentalHMRDialogRestoration? })`:
+`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, hmrTypeCheck?, experimentalHMRRouteRestoration?, experimentalHMRDialogRestoration? })`:
 
 - `fileReplacements`: Angular CLI style replacements (`environment.ts` → `environment.prod.ts`), applied by the Angular compiler as well as Vite.
 - `workspaceRoot`: the root `fileReplacements` paths are relative to. Defaults to the monorepo root when there is one.
 - `typeCheck`: report TypeScript and Angular template type errors (honouring `strictTemplates` and the rest of `angularCompilerOptions`). Defaults to `true`, in every mode. Each mode runs one checker:
 
-  - `ns run` with HMR: Analog checks each file it compiles, and an edit with a type error is rejected. The error shows in the terminal and on the device, and the app keeps running the last good code.
+  - `ns run` with HMR: Analog checks each file it compiles, and an edit with a type error is rejected. The error shows in the terminal and on the device, and the app keeps running the last good code. With `hmrTypeCheck: 'program'`, see below.
   - `vite build` (release builds, and `ns run --no-hmr`): Analog's per-file check is off, and one check of the whole program, the diagnostics `ngc` reports, runs instead. Type errors fail the build, with each error's file, line and column. The check runs on a worker thread alongside bundling and checks the `fileReplacements` versions of replaced files.
   - `vite build --watch` (`ns run --no-hmr`): a type error fails that rebuild and no new bundle is written; the watcher keeps running and the next clean save rebuilds. Saving the tsconfig, a tsconfig it `extends`, or one of the project's declaration files (`.d.ts` files the tsconfig lists or includes, and their `/// <reference path>` targets) also rebuilds, so a fix there clears the error.
   - `NS_VITE_TYPECHECK` and `--env.typecheck` take the values and precedence of `@nativescript/vite` (the CLI flag wins over the variable, which wins over the option): `off` (`false`, `disabled`) turns it off for one run, `error` (`true`, `strict`) fails the build on a type error, and `warn` (`warning`, `log`) reports type errors in `vite build` without failing it. The option also takes `'error'`, `'warn'` or `'off'`. On the HMR dev server `warn` checks like `error`, since Analog's per-file check has no report-only setting.
 
+- `hmrTypeCheck`: how `ns run` with HMR type-checks. `'file'` (the default) is Analog's per-file check above. `'program'` checks the whole program instead, the same check as `vite build`, on a worker thread after each save (debounced). Type errors are printed in the terminal, including errors an edit causes in files it didn't touch, but they don't block HMR: the edit still applies on the device. A result is printed when it changes, and once more when the errors are fixed. Each check reads the whole program again, so it takes about as long as the check in `vite build`.
 - `experimentalHMRRouteRestoration`, `experimentalHMRDialogRestoration`: see [HMR](#hmr).
 
 Set `NS_VITE_ANGULAR_LIVE_RELOAD=0` to turn in-place component updates off; every edit then restarts the app.
