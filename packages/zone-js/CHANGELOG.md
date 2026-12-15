@@ -1,3 +1,18 @@
+## 4.0.1 (2026-12-15)
+
+### 🚀 Features
+
+- **dev-api:** publish ng.getComponentForest for Angular DevTools ([#208](https://github.com/NativeScript/angular/pull/208))
+- nsng dev API, NativeWindow support and bootstrapComponent ([#194](https://github.com/NativeScript/angular/pull/194))
+- nx 23 and angular 22 ([#175](https://github.com/NativeScript/angular/pull/175))
+- angular 21.2.9 ([59c8899](https://github.com/NativeScript/angular/commit/59c8899))
+- Angular 21 ([#157](https://github.com/NativeScript/angular/pull/157))
+- NativeScript 9 for demo app ([#159](https://github.com/NativeScript/angular/pull/159))
+
+### 🩹 Fixes
+
+- **zone-js:** don't throw when patchMethod targets a module namespace ([#210](https://github.com/NativeScript/angular/pull/210))
+
 ## 4.0.0 (2025-06-01)
 
 ### 🚀 Features
