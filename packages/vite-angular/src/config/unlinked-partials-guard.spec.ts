@@ -24,7 +24,8 @@ describe('angularUnlinkedPartialsGuardPlugin', () => {
   it('runs only in builds, on JavaScript that mentions a partial declaration', () => {
     const plugin = angularUnlinkedPartialsGuardPlugin();
     expect(plugin.apply).toBe('build');
-    const { filter } = plugin.transform as any;
+    const { filter, order } = plugin.transform as any;
+    expect(order).toBe('post');
     expect(filter.code).toBe('ɵɵngDeclare');
     expect(filter.id.test('/app/node_modules/some-plugin/index.mjs?v=1')).toBe(true);
     expect(filter.id.test('/app/src/app.component.ts')).toBe(false);
