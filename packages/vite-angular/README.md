@@ -19,7 +19,7 @@ import { angularConfig } from '@nativescript/vite-angular';
 export default defineConfig(({ mode }) => angularConfig({ mode }));
 ```
 
-`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, hmrTypeCheck?, experimentalHMRRouteRestoration?, experimentalHMRDialogRestoration? })`:
+`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, hmrTypeCheck?, experimentalHMRRouteRestoration?, experimentalHMRDialogRestoration?, agent? })`:
 
 - `fileReplacements`: Angular CLI style replacements (`environment.ts` → `environment.prod.ts`), applied by the Angular compiler as well as Vite.
 - `workspaceRoot`: the root `fileReplacements` paths are relative to. Defaults to the monorepo root when there is one.
@@ -32,6 +32,7 @@ export default defineConfig(({ mode }) => angularConfig({ mode }));
 
 - `hmrTypeCheck`: how `ns run` with HMR type-checks. `'file'` (the default) is Analog's per-file check above. `'program'` checks the whole program instead, the same check as `vite build`, on a worker thread after each save (debounced). Type errors are printed in the terminal, including errors an edit causes in files it didn't touch, but they don't block HMR: the edit still applies on the device. A result is printed when it changes, and once more when the errors are fixed. Each check reads the whole program again, so it takes about as long as the check in `vite build`.
 - `experimentalHMRRouteRestoration`, `experimentalHMRDialogRestoration`: see [HMR](#hmr).
+- `agent`: [`@nativescript/vite-agent`](https://github.com/NativeScript/NativeScript/tree/main/packages/vite-agent), which `@nativescript/vite` loads on the HMR dev server when the app has it installed. `false` (or `NS_VITE_AGENT=0`) turns it off; other values are passed to `@nativescript/vite`. See [Coding agents](#coding-agents).
 
 Set `NS_VITE_ANGULAR_LIVE_RELOAD=0` to turn in-place component updates off; every edit then restarts the app.
 
@@ -61,3 +62,9 @@ if (import.meta.hot) {
   );
 }
 ```
+
+## Coding agents
+
+While `@nativescript/vite-agent` is on, the dev server compiles the app with Angular's `enableTemplateSourceLocations` and gives NativeScript views the `hasAttribute` method that the compiled templates call. The agent then reports the template file, line and column of each element it names. An inline template's locations are in its component's `.ts` file. The compiler option comes from a tsconfig the dev server writes to `node_modules/.ns-vite/tsconfig.angular-source-locations.json`, which extends the app's tsconfig. The type checkers keep reading the app's own tsconfig.
+
+Release builds, `ns run --no-hmr`, and dev servers without the agent use the app's tsconfig and add neither. The locations also stay off when TypeScript would read the app's tsconfig differently from another folder: a tsconfig without `files` or `include`, or one that uses `${configDir}`.

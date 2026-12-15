@@ -169,7 +169,7 @@ export function resolveRootComponentFile(projectRoot: string): RootComponentFile
   return { file: toPosixPath(path.join(projectRoot, root.moduleRel)), className: root.className };
 }
 
-function loadProjectTypeScript(projectRoot: string): typeof TS | null {
+export function loadProjectTypeScript(projectRoot: string): typeof TS | null {
   for (const from of [path.join(projectRoot, 'package.json'), import.meta.url]) {
     try {
       return createRequire(from)('typescript') as typeof TS;

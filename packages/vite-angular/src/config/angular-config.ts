@@ -11,7 +11,8 @@ import {
   resolveVerboseFlag,
   type TypeCheckMode,
 } from '@nativescript/vite/framework';
-import '../flavor.js';
+import * as nsViteFramework from '@nativescript/vite/framework';
+import { registerAngularFlavor } from '../flavor.js';
 import { angularExperimentalRestorationPlugin } from '../hmr/experimental-restoration-plugin.js';
 import { angularHmrPayloadRulesPlugins } from '../hmr/hmr-payload-rules-plugin.js';
 import { angularUnlinkedPartialsGuardPlugin } from './unlinked-partials-guard.js';
@@ -19,6 +20,7 @@ import { stripJsComments } from './strip-js-comments.js';
 import { tsFallbackTransformPlugin } from './ts-fallback-transform.js';
 import { angularBuildTypeCheckPlugin } from './build-type-check.js';
 import { angularServeTypeCheckPlugin } from './serve-type-check.js';
+import { templateSourceLocationsTsconfig } from './template-source-locations.js';
 
 /**
  * In-place component HMR opt-out (`NS_VITE_ANGULAR_LIVE_RELOAD=0`).
@@ -133,8 +135,22 @@ export interface AngularFileReplacement {
 
 export type HmrTypeCheck = 'file' | 'program';
 
+/** `@nativescript/vite`'s `agent` option: `false` turns `@nativescript/vite-agent` off. */
+export type AngularDevAgentSetting = boolean | Record<string, unknown>;
+
+type IsDevAgentActive = (options: { mode: string; setting: AngularDevAgentSetting | undefined }) => boolean;
+
+function isDevAgentActive(mode: string, setting: AngularDevAgentSetting | undefined): boolean {
+  // A @nativescript/vite without it cannot load the agent.
+  if (!('isDevAgentActive' in nsViteFramework)) return false;
+  const check = (nsViteFramework as { isDevAgentActive?: IsDevAgentActive }).isDevAgentActive;
+  return typeof check === 'function' && check({ mode, setting });
+}
+
 function createAngularPlugins(opts: {
   hmrActive: boolean;
+  /** The tsconfig Analog compiles with; the type checkers keep the app's. */
+  analogTsconfig: string;
   fileReplacements?: AngularFileReplacement[];
   workspaceRoot?: string;
   typeCheck: TypeCheckMode;
@@ -278,7 +294,7 @@ function createAngularPlugins(opts: {
       // NativeScript has no <link> to load stylesheet URLs; inline styles reach the
       // device in the component definition and style edits arrive as component updates.
       externalizeStyles: false,
-      tsconfig: tsConfig,
+      tsconfig: opts.analogTsconfig,
       // Forward Angular-style file replacements (e.g. `environment.ts`
       // → `environment.stg.ts`) directly into the Analog plugin so the
       // Angular TypeScript host (which reads source files via its own
@@ -331,6 +347,7 @@ export const angularConfig = ({
   hmrTypeCheck,
   experimentalHMRRouteRestoration,
   experimentalHMRDialogRestoration,
+  agent,
 }: {
   mode: string;
   /**
@@ -379,13 +396,26 @@ export const angularConfig = ({
    * edited classes and the config they were opened with.
    */
   experimentalHMRDialogRestoration?: boolean;
+  /**
+   * `@nativescript/vite-agent`, which `@nativescript/vite` loads on the HMR dev server when the
+   * app has it installed; `false` (or `NS_VITE_AGENT=0`) turns it off. While it is on, the app is
+   * compiled with Angular's `enableTemplateSourceLocations`, so the agent can name the template
+   * line of each view. Other values are passed to `@nativescript/vite`.
+   */
+  agent?: AngularDevAgentSetting;
 }): UserConfig => {
   // From `mode`, not NODE_ENV: `vite build` sets NODE_ENV to production
   // before it loads the config.
   const hmrActive = mode === 'development' && !!getCliFlags()?.hmr;
   const useSingleBundleDevOutput = mode === 'development' && !hmrActive;
+  const templateLocationsTsconfig = isDevAgentActive(mode, agent)
+    ? templateSourceLocationsTsconfig(tsConfig, projectRoot)
+    : undefined;
+  // Before baseConfig, which generates the boot module from the flavor.
+  registerAngularFlavor({ templateSourceLocations: !!templateLocationsTsconfig });
   const plugins = createAngularPlugins({
     hmrActive,
+    analogTsconfig: templateLocationsTsconfig ?? tsConfig,
     fileReplacements,
     workspaceRoot,
     typeCheck: resolveTypeCheckMode(typeCheck),
@@ -402,7 +432,8 @@ export const angularConfig = ({
     // below so rxjs resolves to its modern ESM builds via the exports map.
   ];
 
-  const config = mergeConfig(baseConfig({ mode, flavor: 'angular' }), {
+  const baseOptions = { mode, flavor: 'angular', ...(agent === undefined ? {} : { agent }) };
+  const config = mergeConfig(baseConfig(baseOptions), {
     plugins,
     resolve: {
       alias: angularAliases,
