@@ -268,6 +268,9 @@ function createAngularPlugins(opts: {
       // reaches it. `ns-angular-hmr-rules` turns the updates Angular can't
       // apply in place into full reloads.
       liveReload: hmrAngularLiveReload,
+      // NativeScript has no <link> to load stylesheet URLs; inline styles reach the
+      // device in the component definition and style edits arrive as component updates.
+      externalizeStyles: false,
       tsconfig: tsConfig,
       // Forward Angular-style file replacements (e.g. `environment.ts`
       // → `environment.stg.ts`) directly into the Analog plugin so the

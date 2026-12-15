@@ -38,6 +38,17 @@ describe('angularConfig non-HMR development output', () => {
     }
   });
 
+  it('keeps component styles inline, with and without HMR', () => {
+    for (const hmr of [false, true]) {
+      angularPluginFactory.mockClear();
+      vi.mocked(getCliFlags).mockReturnValueOnce({ hmr } as any);
+
+      angularConfig({ mode: 'development' });
+
+      expect(angularPluginFactory.mock.calls[0][0]).toMatchObject({ externalizeStyles: false });
+    }
+  });
+
   it('disables chunk splitting for development rebuilds', () => {
     const config = angularConfig({ mode: 'development' });
     const output = (config.build as any).rolldownOptions.output;

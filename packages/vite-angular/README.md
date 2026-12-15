@@ -40,6 +40,4 @@ With `ns run`, a template or style edit updates the component in place, in an op
 
 An edit whose entry module fails to evaluate leaves the running app untouched. A reboot whose bootstrap fails keeps the saved state for the next one.
 
-Analog serves component styles as external stylesheets while in-place updates are on. The runtime loads them from the dev server and reloads one when Vite reports it changed.
-
-The device side, `@nativescript/vite-angular/runtime`, is loaded by the dev server only under HMR; apps never import it. It drives `@nativescript/angular` through its `nsng` development API (`docs/dev-api.md` in the `@nativescript/angular` repository), so it needs an `@nativescript/angular` that publishes `nsng` with `setExternalStyleLoader`, and `NativeDialogRef.config` to reopen dialogs.
+The device side, `@nativescript/vite-angular/runtime`, is loaded by the dev server only under HMR; apps never import it. It drives `@nativescript/angular` through its `nsng` development API (`docs/dev-api.md` in the `@nativescript/angular` repository), so it needs an `@nativescript/angular` that publishes `nsng`, and `NativeDialogRef.config` to reopen dialogs.

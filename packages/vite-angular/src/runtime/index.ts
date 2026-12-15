@@ -2,12 +2,11 @@
  * `@nativescript/vite-angular/runtime`: device side, dev only. The dev server makes the app
  * entry import this module as its HMR boundary (see `flavor.ts`), so it loads only under HMR
  * and never in a release build. It drives `@nativescript/angular` through its `nsng`
- * development API: route and dialog restore across reboots, and external component styles.
+ * development API: route and dialog restore across reboots.
  */
 import { hmrWarn } from './log.js';
 import { devApi, NSNG_API_VERSION } from './nsng.js';
 import { HmrReboots, type HmrRebootResult } from './reboot.js';
-import { installExternalStyles } from './styles.js';
 
 export type { HmrRebootResult };
 
@@ -15,9 +14,7 @@ export type { HmrRebootResult };
 const api = devApi();
 const reboots = api ? new HmrReboots(api) : null;
 
-if (api) {
-  installExternalStyles(api, import.meta.url);
-} else {
+if (!api) {
   hmrWarn(
     `globalThis.nsng (API version ${NSNG_API_VERSION}) is missing: update @nativescript/angular to a version with the nsng development API. HMR reboots will not restore state.`,
   );
