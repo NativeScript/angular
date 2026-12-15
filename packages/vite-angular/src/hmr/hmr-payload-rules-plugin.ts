@@ -132,26 +132,14 @@ export function installAngularHmrRules(channel: HotChannelLike, state: AngularHm
  * Answers `/@ng/component` metadata fetches that don't echo a sent
  * `angular:component-update` with a no-op module, so Analog's middleware
  * never serves a real payload for them (see {@link ComponentUpdateLedger}).
- * A live fetch names the component by its compiled id; Analog's middleware
- * resolves the id against `analogRoot`, so it gets that form back.
+ * A live fetch passes through unchanged: Analog resolves the compiled id
+ * against the program's root dirs, the same base Angular built it from.
  */
-export function createNgComponentGate(
-  sentUpdates: ComponentUpdateLedger,
-  compiledIds?: CompiledComponentIds,
-  analogRoot: string = process.cwd(),
-): Connect.NextHandleFunction {
+export function createNgComponentGate(sentUpdates: ComponentUpdateLedger): Connect.NextHandleFunction {
   return (req, res, next) => {
     const request = parseNgComponentRequest(req.url);
     if (!request) return next();
-    if (sentUpdates.isLive(request)) {
-      const component = compiledIds?.componentFor(request.id);
-      if (component && req.url) {
-        const url = new URL(req.url, 'http://localhost');
-        url.searchParams.set('c', `${toPosixPath(path.relative(analogRoot, component.file))}@${component.className}`);
-        req.url = url.pathname + url.search;
-      }
-      return next();
-    }
+    if (sentUpdates.isLive(request)) return next();
     res.statusCode = 200;
     res.setHeader('Content-Type', 'text/javascript');
     res.setHeader('Cache-Control', 'no-cache');
@@ -362,7 +350,7 @@ export function angularHmrPayloadRulesPlugins(options: AngularHmrPayloadRulesOpt
       },
       configureServer(server) {
         // `enforce: 'pre'` registers this ahead of Analog's middleware.
-        server.middlewares.use(createNgComponentGate(sentUpdates, compiledIds));
+        server.middlewares.use(createNgComponentGate(sentUpdates));
       },
       // First sight only: later versions are recorded by the hot update
       // that compares them, so a re-transform racing a save can't mask it.

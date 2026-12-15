@@ -422,16 +422,14 @@ describe('angularHmrPayloadRulesPlugins', () => {
         expect(channel.sent).toEqual([['angular:component-update', { id: compiledId(), timestamp: 5 }]]);
       });
 
-      it("hands the live metadata fetch to Analog under Analog's id", () => {
+      it('hands the live metadata fetch to Analog with the compiled id', () => {
         channel.channel.send('angular:component-update', { id: encodeURIComponent(analogId()), timestamp: 5 });
-        const req = { url: `/src/app/home/@ng/component?c=${compiledId()}&t=5` };
+        const url = `/src/app/home/@ng/component?c=${compiledId()}&t=5`;
+        const req = { url };
         let passed = false;
         middlewares[0](req, {}, () => (passed = true));
         expect(passed).toBe(true);
-        const forwarded = new URL(req.url, 'http://localhost');
-        expect(forwarded.pathname).toBe('/src/app/home/@ng/component');
-        expect(decodeURIComponent(forwarded.searchParams.get('c')!)).toBe(analogId());
-        expect(forwarded.searchParams.get('t')).toBe('5');
+        expect(req.url).toBe(url);
       });
     });
 
