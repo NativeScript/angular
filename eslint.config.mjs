@@ -19,6 +19,13 @@ export default [
   },
   ...nx.configs['flat/javascript'],
   {
+    // Added to eslint:recommended by @eslint/js 10; not enforced in this workspace.
+    rules: {
+      'no-useless-assignment': 'off',
+      'preserve-caught-error': 'off',
+    },
+  },
+  {
     ignores: ['**/vitest.config.*.timestamp*'],
   },
 ];

@@ -12,9 +12,6 @@
         "tsConfig": "packages/angular/tsconfig.lib.prod.json",
         "project": "packages/angular/ng-package.json"
       }
-    },
-    "lint": {
-      "executor": "@nx/eslint:lint"
     }
   }
 }
