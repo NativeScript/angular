@@ -280,9 +280,7 @@ function createAngularPlugins(opts: {
       // `angular.json` build configurations.
       fileReplacements: opts.fileReplacements ?? [],
       // The base Analog resolves relative `fileReplacements` and tsconfig include
-      // globs against: the monorepo root when there is one. Component-HMR ids
-      // don't follow it (Analog builds them against `process.cwd()`); the
-      // payload rules translate them to the ids compiled components listen for.
+      // globs against: the monorepo root when there is one.
       workspaceRoot: analogWorkspaceRoot,
       // One checker per mode. Analog's per-file check rejects a bad edit on
       // the dev server (it has no report-only setting, so `warn` runs it as
