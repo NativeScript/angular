@@ -47,7 +47,7 @@ export default defineConfig(({ mode }) =>
 );
 ```
 
-- `experimentalHMRRouteRestoration`: once the rebooted app's initial navigation settles, its saved URL is navigated to, without animation. Back returns to the start route.
+- `experimentalHMRRouteRestoration`: once the rebooted app's initial navigation settles, its saved URL is navigated to, without animation. Back returns to the start route. When that navigation fails, for example because the routed component's constructor or `ngOnInit` throws, the error goes to the app's `ErrorHandler`.
 - `experimentalHMRDialogRestoration`: open component dialogs are reopened without animation, with the config they were opened with. A dialog whose component was edited reopens with the edited class.
 
 A reboot whose bootstrap fails keeps the saved state for the next one.
