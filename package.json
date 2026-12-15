@@ -61,11 +61,12 @@
     "@angular/build": "22.2.8",
     "@angular/compiler-cli": "22.2.7",
     "@eslint/eslintrc": "^3.0.0",
+    "@eslint/js": "10.0.1",
     "@jsdevtools/coverage-istanbul-loader": "3.0.5",
     "@nativescript/nx": "^23.0.0-rc.0",
     "@nativescript/types": "~9.1.4",
     "@nativescript/unit-test-runner": "4.0.2",
-    "@nativescript/webpack": "~5.0.27",
+    "@nativescript/webpack": "~5.0.43",
     "@ngtools/webpack": "~22.2.0",
     "@nx/angular": "24.1.1",
     "@nx/eslint": "24.1.1",
@@ -111,8 +112,7 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
     "vite": "^8.0.0",
-    "vitest": "~4.1.0",
-    "@eslint/js": "10.0.1"
+    "vitest": "~4.1.0"
   },
   "xplat": {
     "prefix": "nativescript",
