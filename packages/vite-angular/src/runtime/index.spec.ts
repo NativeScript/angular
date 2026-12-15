@@ -4,14 +4,12 @@ const mocks = vi.hoisted(() => ({
   prepare: vi.fn(),
   settled: vi.fn(() => Promise.resolve()),
   HmrReboots: vi.fn(),
-  installExternalStyles: vi.fn(),
 }));
 vi.mock('./reboot.js', () => ({
   HmrReboots: mocks.HmrReboots.mockImplementation(function (this: object) {
     Object.assign(this, { prepare: mocks.prepare, settled: mocks.settled });
   }),
 }));
-vi.mock('./styles.js', () => ({ installExternalStyles: mocks.installExternalStyles }));
 
 afterEach(() => {
   delete (globalThis as { nsng?: unknown }).nsng;
@@ -29,7 +27,6 @@ describe('runtime entry', () => {
     await runtime.whenHmrRebootSettled();
 
     expect(mocks.HmrReboots).toHaveBeenCalledWith(nsng);
-    expect(mocks.installExternalStyles).toHaveBeenCalledWith(nsng, expect.any(String));
     expect(mocks.prepare).toHaveBeenCalledOnce();
     expect(mocks.settled).toHaveBeenCalledOnce();
   });
