@@ -23,14 +23,6 @@ describe('angular flavor', () => {
     expect(flavor.bootImports?.({ platform: 'ios', isDevMode: false, hmrActive: false })).toBe('');
   });
 
-  it("drops Analog's noise from the dev server log", () => {
-    expect(
-      getFrameworkFlavor('angular')!.suppressLog?.(
-        'Sourcemap is likely to be incorrect: a plugin (analogjs-router-optimization) was used',
-      ),
-    ).toBe(true);
-  });
-
   it('declares the flavor and its build dependency for nativescript-vite init', async () => {
     const pkg = (await import('../package.json', { with: { type: 'json' } })).default as any;
     expect(pkg.nativescript.vite.flavor).toBe('angular');

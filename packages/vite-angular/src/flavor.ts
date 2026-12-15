@@ -1,5 +1,4 @@
 import { registerFrameworkFlavor } from '@nativescript/vite/framework';
-import { isAnalogNoise } from './config/analog-warnings.js';
 import { verifyAngularComponentOutput } from './hmr/compile-check.js';
 import { ANGULAR_COMPONENT_UPDATE_EVENT } from './hmr/hmr-payload-rules.js';
 
@@ -23,5 +22,4 @@ registerFrameworkFlavor({
     isDevMode
       ? "import { publishFacade as __nsPublishAngularCompilerFacade } from '@angular/compiler';\n__nsPublishAngularCompilerFacade(globalThis);\n"
       : '',
-  suppressLog: isAnalogNoise,
 });
