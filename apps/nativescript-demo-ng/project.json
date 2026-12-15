@@ -46,9 +46,6 @@
       "executor": "@nativescript/nx:clean",
       "options": {}
     },
-    "lint": {
-      "executor": "@nx/eslint:lint"
-    },
     "test": {
       "executor": "@nativescript/nx:test",
       "outputs": ["{workspaceRoot}/coverage/apps/nativescript-demo-ng"],

@@ -17,9 +17,7 @@ function getPerformanceObject() {
         entryType: 'mark',
         name,
         startTime: options?.startTime ?? Date.now() - loadTime,
-        toJSON: () => {
-          ('');
-        },
+        toJSON: () => undefined,
       };
     },
   };
