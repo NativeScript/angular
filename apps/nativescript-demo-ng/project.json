@@ -55,5 +55,6 @@
       },
       "configurations": {}
     }
-  }
+  },
+  "implicitDependencies": ["vite-angular"]
 }
