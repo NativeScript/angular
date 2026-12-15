@@ -1,26 +1,24 @@
 import type { Injector } from '@angular/core';
 import { NavigationCancel, NavigationEnd, NavigationError, Router } from '@angular/router';
 import { filter, take } from 'rxjs/operators';
-import { hmrLog } from './log.js';
+import { hmrLog } from '../log.js';
+import type { HmrRebootHook } from '../reboot.js';
 
 const REPLAY_ATTEMPTS = 3;
-// Router-private caches written onto route config objects. Route modules that are not re-evaluated
-// keep their config objects across reboots, so these would otherwise pin classes from before the edit.
-const ROUTE_CACHE_KEYS = [
-  '_loadedComponent',
-  '_loadedInjector',
-  '_loadedNgModuleFactory',
-  '_loadedRoutes',
-  '_injector',
-];
-
 // Module state, per window: this runtime is evaluated once per dev session, so it outlives app reboots.
 /** URL to replay in the next app; kept until one restores it, so failed reboots keep it. */
 const pending = new Map<string, string>();
 /** URL a rebooted app is navigating back to. */
 const restoring = new Map<string, string>();
 
-/** Saves the window's URL and drops the router caches that would pin the old app's classes. */
+/** Navigates each window of a rebooted app back to the URL it was on. */
+export const routeRestoration: HmrRebootHook = {
+  name: 'route restoration',
+  capture: ({ key, injector }) => void captureRoute(key, injector),
+  restore: ({ key, injector }) => restoreRoute(key, injector),
+};
+
+/** Saves the window's URL. */
 export function captureRoute(key: string, injector: Injector): string | undefined {
   const router = injector.get(Router, null);
   if (!router) {
@@ -29,7 +27,6 @@ export function captureRoute(key: string, injector: Injector): string | undefine
   // A reboot during a restore keeps the restore target rather than the app's start URL.
   const url = restoring.get(key) ?? pending.get(key) ?? router.url;
   pending.set(key, url);
-  clearRouteConfigCaches(router.config);
   return url;
 }
 
@@ -84,33 +81,4 @@ async function replay(router: Router, url: string): Promise<void> {
     }
     await whenNavigationSettled(router);
   }
-}
-
-export function clearRouteConfigCaches(routes: unknown[] | undefined | null): void {
-  const seen = new Set<unknown>();
-  const visit = (route: Record<string, unknown> | null | undefined) => {
-    if (!route || typeof route !== 'object' || seen.has(route)) {
-      return;
-    }
-    seen.add(route);
-    for (const child of [route.children, route._loadedRoutes]) {
-      if (Array.isArray(child)) {
-        child.forEach(visit);
-      }
-    }
-    for (const key of ROUTE_CACHE_KEYS) {
-      if (!(key in route)) {
-        continue;
-      }
-      if (key === '_injector' || key === '_loadedInjector') {
-        try {
-          (route[key] as { destroy?: () => void } | undefined)?.destroy?.();
-        } catch {
-          // already destroyed with the app
-        }
-      }
-      delete route[key];
-    }
-  };
-  routes?.forEach(visit as (route: unknown) => void);
 }
