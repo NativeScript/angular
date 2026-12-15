@@ -18,9 +18,6 @@
           "cp packages/vite-angular/package.json packages/vite-angular/README.md packages/vite-angular/LICENSE dist/packages/vite-angular/"
         ]
       }
-    },
-    "lint": {
-      "executor": "@nx/eslint:lint"
     }
   }
 }
