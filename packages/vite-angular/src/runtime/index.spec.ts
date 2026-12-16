@@ -5,13 +5,18 @@ const mocks = vi.hoisted(() => ({
   settled: vi.fn(() => Promise.resolve()),
   addHook: vi.fn<(hook: { name: string }) => () => void>(() => () => undefined),
   HmrReboots: vi.fn(),
+  ViewUtil: class {
+    createView(): object {
+      return {};
+    }
+  },
 }));
 vi.mock('./reboot.js', () => ({
   HmrReboots: mocks.HmrReboots.mockImplementation(function (this: object) {
     Object.assign(this, { prepare: mocks.prepare, settled: mocks.settled, addHook: mocks.addHook });
   }),
 }));
-vi.mock('@nativescript/angular', () => ({}));
+vi.mock('@nativescript/angular', () => ({ ɵViewUtil: { ViewUtil: mocks.ViewUtil } }));
 vi.mock('./experimental/route.js', () => ({ routeRestoration: { name: 'route restoration' } }));
 vi.mock('./experimental/dialog.js', () => ({ dialogRestoration: { name: 'dialog restoration' } }));
 
@@ -51,6 +56,13 @@ describe('runtime entry', () => {
     expect(mocks.HmrReboots).not.toHaveBeenCalled();
     expect(runtime.addHmrRebootHook({ name: 'hook' })).toBeTypeOf('function');
     warn.mockRestore();
+  });
+
+  it("gives the elements @nativescript/angular's ViewUtil creates hasAttribute", async () => {
+    await import('./index.js');
+
+    const element = new mocks.ViewUtil().createView() as { hasAttribute?: unknown };
+    expect(element.hasAttribute).toBeTypeOf('function');
   });
 
   it('loads no restoration unless enabled', async () => {

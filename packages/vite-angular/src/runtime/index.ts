@@ -6,12 +6,15 @@
  */
 // Publishes `nsng` when it is evaluated. The entry boundary imports this module before the app
 // code does, so nothing else guarantees that order.
-import '@nativescript/angular';
+import * as nsAngular from '@nativescript/angular';
+import { giveCreatedElementsHasAttribute } from './element-has-attribute.js';
 import { hmrWarn } from './log.js';
 import { devApi, NSNG_API_VERSION } from './nsng.js';
 import { HmrReboots, type HmrRebootHook, type HmrRebootResult, type HmrRebootWindow } from './reboot.js';
 
 export type { HmrRebootHook, HmrRebootResult, HmrRebootWindow };
+
+giveCreatedElementsHasAttribute((nsAngular as Record<string, unknown>)['ɵViewUtil']);
 
 const api = devApi();
 const reboots = api ? new HmrReboots(api) : null;
