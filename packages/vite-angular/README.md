@@ -19,7 +19,7 @@ import { angularConfig } from '@nativescript/vite-angular';
 export default defineConfig(({ mode }) => angularConfig({ mode }));
 ```
 
-`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, hmrTypeCheck?, experimentalHMRRouteRestoration?, experimentalHMRDialogRestoration?, baseConfig? })`:
+`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, hmrTypeCheck?, experimentalHMRRouteReplay?, experimentalHMRDialogRestoration?, baseConfig? })`:
 
 - `fileReplacements`: Angular CLI style replacements (`environment.ts` → `environment.prod.ts`), applied by the Angular compiler as well as Vite.
 - `workspaceRoot`: the root `fileReplacements` paths are relative to. Defaults to the monorepo root when there is one.
@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => angularConfig({ mode }));
   - `NS_VITE_TYPECHECK` and `--env.typecheck` take the values and precedence of `@nativescript/vite` (the CLI flag wins over the variable, which wins over the option): `off` (`false`, `disabled`) turns it off for one run, `error` (`true`, `strict`) fails the build on a type error, and `warn` (`warning`, `log`) reports type errors in `vite build` without failing it. The option also takes `'error'`, `'warn'` or `'off'`. On the HMR dev server `warn` checks like `error`, since Analog's per-file check has no report-only setting.
 
 - `hmrTypeCheck`: how `ns run` with HMR type-checks. `'file'` (the default) is Analog's per-file check above. `'program'` checks the whole program instead, the same check as `vite build`, on a worker thread after each save (debounced). Type errors are printed in the terminal, including errors an edit causes in files it didn't touch, but they don't block HMR: the edit still applies on the device. A result is printed when it changes, and once more when the errors are fixed. Each check reads the whole program again, so it takes about as long as the check in `vite build`.
-- `experimentalHMRRouteRestoration`, `experimentalHMRDialogRestoration`: see [HMR](#hmr).
+- `experimentalHMRRouteReplay`, `experimentalHMRDialogRestoration`: see [HMR](#hmr).
 - `baseConfig`: the options every `@nativescript/vite` flavor config takes, such as `offlineFallback` (what the app boots when the dev server is unreachable) and `dependencyConfigs` (which dependencies' `nativescript.vite.mjs` apply). See the `@nativescript/vite` README: `angularConfig({ mode, baseConfig: { offlineFallback: 'build' } })`.
 
 Set `NS_VITE_ANGULAR_LIVE_RELOAD=0` to turn in-place component updates off; every edit then restarts the app.
@@ -44,11 +44,11 @@ Two experimental options carry state across a reboot, per window. Both are off b
 
 ```ts
 export default defineConfig(({ mode }) =>
-  angularConfig({ mode, experimentalHMRRouteRestoration: true, experimentalHMRDialogRestoration: true }),
+  angularConfig({ mode, experimentalHMRRouteReplay: true, experimentalHMRDialogRestoration: true }),
 );
 ```
 
-- `experimentalHMRRouteRestoration`: once the rebooted app's initial navigation settles, its saved URL is navigated to, without animation. Back returns to the start route. To start the rebooted app at the route instead, without the start route under it, leave this off, keep the URL yourself (a global survives the reboot) and provide it as `START_PATH` from `@nativescript/angular`.
+- `experimentalHMRRouteReplay`: once the rebooted app's initial navigation settles, its saved URL is navigated to, without animation. Back returns to the start route. To start the rebooted app at the route instead, without the start route under it, leave this off, keep the URL yourself (a global survives the reboot) and provide it as `START_PATH` from `@nativescript/angular`.
 - `experimentalHMRDialogRestoration`: open component dialogs are reopened without animation, with the config they were opened with. A dialog whose component was edited reopens with the edited class.
 
 A reboot whose bootstrap fails keeps the saved state for the next one.

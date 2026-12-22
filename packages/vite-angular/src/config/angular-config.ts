@@ -141,7 +141,7 @@ function createAngularPlugins(opts: {
   workspaceRoot?: string;
   typeCheck: TypeCheckMode;
   hmrTypeCheck?: HmrTypeCheck;
-  experimentalHMRRouteRestoration?: boolean;
+  experimentalHMRRouteReplay?: boolean;
   experimentalHMRDialogRestoration?: boolean;
 }): Plugin[] {
   const verbose = resolveVerboseFlag();
@@ -301,7 +301,7 @@ function createAngularPlugins(opts: {
     ...(opts.hmrActive
       ? [
           angularExperimentalRestorationPlugin({
-            route: !!opts.experimentalHMRRouteRestoration,
+            route: !!opts.experimentalHMRRouteReplay,
             dialog: !!opts.experimentalHMRDialogRestoration,
             idBases: [analogWorkspaceRoot, process.cwd()],
           }),
@@ -331,7 +331,7 @@ export const angularConfig = ({
   workspaceRoot,
   typeCheck,
   hmrTypeCheck,
-  experimentalHMRRouteRestoration,
+  experimentalHMRRouteReplay,
   experimentalHMRDialogRestoration,
   baseConfig: baseConfigOptions,
 }: {
@@ -376,7 +376,7 @@ export const angularConfig = ({
    * Experimental: after an HMR reboot, navigate each window back to the route it was on, by
    * replaying its URL on top of the app's start route.
    */
-  experimentalHMRRouteRestoration?: boolean;
+  experimentalHMRRouteReplay?: boolean;
   /**
    * Experimental: after an HMR reboot, reopen the component dialogs that were open, with their
    * edited classes and the config they were opened with.
@@ -395,7 +395,7 @@ export const angularConfig = ({
     workspaceRoot,
     typeCheck: resolveTypeCheckMode(typeCheck),
     hmrTypeCheck,
-    experimentalHMRRouteRestoration,
+    experimentalHMRRouteReplay,
     experimentalHMRDialogRestoration,
   });
   const angularAliases: { find: RegExp; replacement: string }[] = [

@@ -51,7 +51,7 @@ const enabledRestorations = new Set<keyof ExperimentalHmrRestorationOptions>();
 let restorationsLoaded: Promise<void> = Promise.resolve();
 
 /**
- * Loads the opt-in restorations of `angularConfig`'s `experimentalHMRRouteRestoration` and
+ * Loads the opt-in restorations of `angularConfig`'s `experimentalHMRRouteReplay` and
  * `experimentalHMRDialogRestoration`, which the dev server enables from the app entry. Every
  * reboot evaluates the entry again, so each restoration is added once.
  */

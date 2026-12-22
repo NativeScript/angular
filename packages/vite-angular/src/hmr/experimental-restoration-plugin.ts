@@ -70,7 +70,7 @@ async function servedUrl(
 }
 
 /**
- * `angularConfig`'s `experimentalHMRRouteRestoration` and `experimentalHMRDialogRestoration`:
+ * `angularConfig`'s `experimentalHMRRouteReplay` and `experimentalHMRDialogRestoration`:
  * the app entry enables them in the device runtime, and dialog restoration gets the endpoint it
  * finds edited component classes through.
  */
