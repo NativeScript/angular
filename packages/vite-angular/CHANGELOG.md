@@ -7,25 +7,6 @@
 - **vite-angular:** keep component styles inline with Analog's externalizeStyles ([6af503c](https://github.com/NativeScript/angular/commit/6af503c))
 - **vite-angular:** reopen dialogs from NativeDialogRef.config ([2c60159](https://github.com/NativeScript/angular/commit/2c60159))
 - **vite-angular:** @nativescript/vite-angular on the nsng development API ([0711c08](https://github.com/NativeScript/angular/commit/0711c08))
-- **angular:** load external runtime styles through nsng ([#213](https://github.com/NativeScript/angular/pull/213))
-- **dev-api:** publish ng.getComponentForest for Angular DevTools ([#208](https://github.com/NativeScript/angular/pull/208))
-- nsng dev API, NativeWindow support and bootstrapComponent ([#194](https://github.com/NativeScript/angular/pull/194))
-- nx 23 and angular 22 ([#175](https://github.com/NativeScript/angular/pull/175))
-- angular 21.2.9 ([59c8899](https://github.com/NativeScript/angular/commit/59c8899))
-- Angular 21 ([#157](https://github.com/NativeScript/angular/pull/157))
-- NativeScript 9 for demo app ([#159](https://github.com/NativeScript/angular/pull/159))
-- Angular 20 ([#151](https://github.com/NativeScript/angular/pull/151))
-- apple view filter to cover ios and visionos together ([#148](https://github.com/NativeScript/angular/pull/148))
-- Angular 19 support ([#143](https://github.com/NativeScript/angular/pull/143))
-- Angular 18 support ([#134](https://github.com/NativeScript/angular/pull/134))
-- added control flow syntax example ([bff2380](https://github.com/NativeScript/angular/commit/bff2380))
-- Angular 17 support ([#124](https://github.com/NativeScript/angular/pull/124))
-- Angular 16 ([#113](https://github.com/NativeScript/angular/pull/113))
-- support standalone components bootstrap ([#108](https://github.com/NativeScript/angular/pull/108))
-- Angular 15 support ([#97](https://github.com/NativeScript/angular/pull/97))
-- Angular 14.2.0 ([#84](https://github.com/NativeScript/angular/pull/84))
-- Angular 14 ([#72](https://github.com/NativeScript/angular/pull/72))
-- Angular 13 ([#42](https://github.com/NativeScript/angular/pull/42))
 
 ### 🩹 Fixes
 
@@ -38,9 +19,6 @@
 - **vite-angular:** require @analogjs/vite-plugin-angular ^3.1.0 ([#204](https://github.com/NativeScript/angular/pull/204))
 - **vite-angular:** rebuild on tsconfig and declaration file edits in --watch ([#205](https://github.com/NativeScript/angular/issues/205))
 - **vite-angular:** reset compiled component ids before the entry re-evaluates ([b6a1d36](https://github.com/NativeScript/angular/commit/b6a1d36))
-- re-enable ngDevMode tree shaking ([6244afb](https://github.com/NativeScript/angular/commit/6244afb))
-- router outlet back navigation resilience ([#79](https://github.com/NativeScript/angular/pull/79))
-- restrict nested outlet back navigation scope ([#54](https://github.com/NativeScript/angular/pull/54))
 
 ## 8.4.0-next.4 (2026-12-08)
 
