@@ -7,8 +7,8 @@
     "@valor/nativescript-websockets": "^2.0.4"
   },
   "devDependencies": {
-    "@nativescript/android": "next",
-    "@nativescript/ios": "next",
+    "@nativescript/android": "~9.2.0",
+    "@nativescript/ios": "~9.2.0",
     "@nativescript/tailwind": "^2.1.0",
     "@nativescript/unit-test-runner": "^4.0.2",
     "@nativescript/visionos": "~9.0.0"
