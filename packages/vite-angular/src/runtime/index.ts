@@ -3,6 +3,12 @@
  * entry import this module as its HMR boundary (see `flavor.ts`), so it loads only under HMR
  * and never in a release build. It drives `@nativescript/angular` through its `nsng`
  * development API.
+ *
+ * Internal: everything here is for the dev server and can change or go away in any release.
+ * Apps handle HMR with Vite's `import.meta.hot` or with `nsng`, never with this module.
+ *
+ * @packageDocumentation
+ * @internal
  */
 // Publishes `nsng` when it is evaluated. The entry boundary imports this module before the app
 // code does, so nothing else guarantees that order.
@@ -22,24 +28,25 @@ if (!api) {
   );
 }
 
-/** Entry boundary `dispose`: the dev client is about to evaluate the app entry again. */
+/** @internal Entry boundary `dispose`: the dev client is about to evaluate the app entry again. */
 export function prepareHmrReboot(): void {
   reboots?.prepare();
 }
 
-/** Entry boundary `settled`: resolves once the rebooted app restored its state, or to `{ error }`. */
+/** @internal Entry boundary `settled`: resolves once the rebooted app restored its state, or to `{ error }`. */
 export function whenHmrRebootSettled(): Promise<HmrRebootResult> {
   return reboots?.settled() ?? Promise.resolve();
 }
 
 /**
- * Carries state across HMR reboots of the app. Hooks are keyed by `name`, so code that runs again
- * on every reboot can add its hook each time. Returns a function that removes the hook.
+ * @internal Carries state across HMR reboots of the app. Hooks are keyed by `name`, so code that
+ * runs again on every reboot can add its hook each time. Returns a function that removes the hook.
  */
 export function addHmrRebootHook(hook: HmrRebootHook): () => void {
   return reboots?.addHook(hook) ?? (() => undefined);
 }
 
+/** @internal */
 export interface ExperimentalHmrRestorationOptions {
   /** Navigate the rebooted app back to the route each window was on. */
   route?: boolean;
@@ -51,7 +58,7 @@ const enabledRestorations = new Set<keyof ExperimentalHmrRestorationOptions>();
 let restorationsLoaded: Promise<void> = Promise.resolve();
 
 /**
- * Loads the opt-in restorations of `angularConfig`'s `experimentalHMRRouteReplay` and
+ * @internal Loads the opt-in restorations of `angularConfig`'s `experimentalHMRRouteReplay` and
  * `experimentalHMRDialogRestoration`, which the dev server enables from the app entry. Every
  * reboot evaluates the entry again, so each restoration is added once.
  */

@@ -53,12 +53,6 @@ export default defineConfig(({ mode }) =>
 
 A reboot whose bootstrap fails keeps the saved state for the next one.
 
-The device side, `@nativescript/vite-angular/runtime`, is loaded by the dev server only under HMR; apps need not import it. It drives `@nativescript/angular` through its `nsng` development API (`docs/dev-api.md` in the `@nativescript/angular` repository), so it needs an `@nativescript/angular` that publishes `nsng`, and `NativeDialogRef.config` to reopen dialogs. Its `addHmrRebootHook({ name, capture, restore })` carries other state across reboots: `capture` runs for each window of the app being disposed, and `restore` for each window of the app that replaced it. Hooks are keyed by `name`, so app code, which runs again on every reboot, can add its hook each time. Import the runtime only under HMR, so release builds don't include it:
+The device side, `@nativescript/vite-angular/runtime`, is internal: the dev server loads it under HMR, and apps don't import it. Its exports can change or go away in any release, without notice, so don't rely on them to handle HMR in app code. Use Vite's own `import.meta.hot` API instead, or the `nsng` development API that `@nativescript/angular` publishes in development builds (`nsng.on('beforeDispose' | 'bootstrapped', …)`, see `docs/dev-api.md` in the `@nativescript/angular` repository).
 
-```ts
-if (import.meta.hot) {
-  import('@nativescript/vite-angular/runtime').then(({ addHmrRebootHook }) =>
-    addHmrRebootHook({ name: 'my-state', capture: (win) => {}, restore: (win) => {} }),
-  );
-}
-```
+The runtime drives `@nativescript/angular` through `nsng`, so it needs an `@nativescript/angular` that publishes it, and `NativeDialogRef.config` to reopen dialogs.

@@ -3,12 +3,12 @@ import type { NativeScriptAngularDevApi, NsNgEvents } from '@nativescript/angula
 import { Application, type View } from '@nativescript/core';
 import { hmrWarn } from './log.js';
 
-/** Resolved value of a settled reboot: `{ error }` when the rebooted app failed to bootstrap. */
+/** @internal Resolved value of a settled reboot: `{ error }` when the rebooted app failed to bootstrap. */
 export type HmrRebootResult = void | { error: unknown };
 
 type EventWindow = NsNgEvents['bootstrapped']['window'];
 
-/** One window of the app being disposed by a reboot, or of the app that replaced it. */
+/** @internal One window of the app being disposed by a reboot, or of the app that replaced it. */
 export interface HmrRebootWindow {
   /** Stable across reboots: `'primary'`, or the window's id. */
   key: string;
@@ -19,7 +19,7 @@ export interface HmrRebootWindow {
 }
 
 /**
- * State carried across an HMR reboot. `capture` runs while the old app is still alive, for each of
+ * @internal State carried across an HMR reboot. `capture` runs while the old app is still alive, for each of
  * its windows; `restore` runs for each window of the new app once it bootstrapped. Hooks restore one
  * after the other, in the order they were added.
  */
