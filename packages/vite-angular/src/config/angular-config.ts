@@ -3,12 +3,14 @@ import path from 'path';
 import fs from 'node:fs';
 import angular from '@analogjs/vite-plugin-angular';
 import {
+  applyDependencyConfigs,
   baseConfig,
   getCliFlags,
   getMonorepoWorkspaceRoot,
   getProjectTSConfigPath,
   resolveTypeCheckMode,
   resolveVerboseFlag,
+  type BaseConfigOptions,
   type TypeCheckMode,
 } from '@nativescript/vite/framework';
 import '../flavor.js';
@@ -331,6 +333,7 @@ export const angularConfig = ({
   hmrTypeCheck,
   experimentalHMRRouteRestoration,
   experimentalHMRDialogRestoration,
+  baseConfig: baseConfigOptions,
 }: {
   mode: string;
   /**
@@ -379,6 +382,8 @@ export const angularConfig = ({
    * edited classes and the config they were opened with.
    */
   experimentalHMRDialogRestoration?: boolean;
+  /** The options `@nativescript/vite`'s `baseConfig` takes, such as `offlineFallback` and `dependencyConfigs`. */
+  baseConfig?: BaseConfigOptions;
 }): UserConfig => {
   // From `mode`, not NODE_ENV: `vite build` sets NODE_ENV to production
   // before it loads the config.
@@ -402,7 +407,7 @@ export const angularConfig = ({
     // below so rxjs resolves to its modern ESM builds via the exports map.
   ];
 
-  const config = mergeConfig(baseConfig({ mode, flavor: 'angular' }), {
+  const config = mergeConfig(baseConfig({ ...baseConfigOptions, mode, flavor: 'angular', dependencyConfigs: 'last' }), {
     plugins,
     resolve: {
       alias: angularAliases,
@@ -430,5 +435,9 @@ export const angularConfig = ({
     rolldownOptions.output = Array.isArray(rolldownOptions.output) ? outputConfigs : outputConfigs[0];
   }
 
-  return config;
+  return applyDependencyConfigs(config, {
+    mode,
+    flavor: 'angular',
+    dependencyConfigs: baseConfigOptions?.dependencyConfigs,
+  });
 };

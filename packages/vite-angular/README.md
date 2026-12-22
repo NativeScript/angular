@@ -19,7 +19,7 @@ import { angularConfig } from '@nativescript/vite-angular';
 export default defineConfig(({ mode }) => angularConfig({ mode }));
 ```
 
-`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, hmrTypeCheck?, experimentalHMRRouteRestoration?, experimentalHMRDialogRestoration? })`:
+`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, hmrTypeCheck?, experimentalHMRRouteRestoration?, experimentalHMRDialogRestoration?, baseConfig? })`:
 
 - `fileReplacements`: Angular CLI style replacements (`environment.ts` → `environment.prod.ts`), applied by the Angular compiler as well as Vite.
 - `workspaceRoot`: the root `fileReplacements` paths are relative to. Defaults to the monorepo root when there is one.
@@ -32,6 +32,7 @@ export default defineConfig(({ mode }) => angularConfig({ mode }));
 
 - `hmrTypeCheck`: how `ns run` with HMR type-checks. `'file'` (the default) is Analog's per-file check above. `'program'` checks the whole program instead, the same check as `vite build`, on a worker thread after each save (debounced). Type errors are printed in the terminal, including errors an edit causes in files it didn't touch, but they don't block HMR: the edit still applies on the device. A result is printed when it changes, and once more when the errors are fixed. Each check reads the whole program again, so it takes about as long as the check in `vite build`.
 - `experimentalHMRRouteRestoration`, `experimentalHMRDialogRestoration`: see [HMR](#hmr).
+- `baseConfig`: the options every `@nativescript/vite` flavor config takes, such as `offlineFallback` (what the app boots when the dev server is unreachable) and `dependencyConfigs` (which dependencies' `nativescript.vite.mjs` apply). See the `@nativescript/vite` README: `angularConfig({ mode, baseConfig: { offlineFallback: 'build' } })`.
 
 Set `NS_VITE_ANGULAR_LIVE_RELOAD=0` to turn in-place component updates off; every edit then restarts the app.
 

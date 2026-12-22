@@ -7,6 +7,7 @@ vi.mock('@analogjs/vite-plugin-angular', () => ({
 vi.mock('@nativescript/vite/framework', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@nativescript/vite/framework')>()),
   getCliFlags: vi.fn(() => ({})),
+  applyDependencyConfigs: vi.fn((config) => config),
   baseConfig: vi.fn(() => ({
     build: {
       rolldownOptions: {
@@ -20,9 +21,30 @@ vi.mock('@nativescript/vite/framework', async (importOriginal) => ({
 
 import { angularConfig } from './angular-config.js';
 import angular from '@analogjs/vite-plugin-angular';
-import { getCliFlags } from '@nativescript/vite/framework';
+import { applyDependencyConfigs, baseConfig, getCliFlags } from '@nativescript/vite/framework';
 
 const angularPluginFactory = vi.mocked(angular);
+
+describe('angularConfig baseConfig option', () => {
+  it('passes it on to baseConfig, and applies the dependency configs itself, last', () => {
+    const config = angularConfig({
+      mode: 'development',
+      baseConfig: { offlineFallback: 'build', dependencyConfigs: { exclude: ['some-plugin'] } },
+    });
+
+    expect(baseConfig).toHaveBeenLastCalledWith({
+      mode: 'development',
+      flavor: 'angular',
+      offlineFallback: 'build',
+      dependencyConfigs: 'last',
+    });
+    expect(applyDependencyConfigs).toHaveBeenLastCalledWith(config, {
+      mode: 'development',
+      flavor: 'angular',
+      dependencyConfigs: { exclude: ['some-plugin'] },
+    });
+  });
+});
 
 describe('angularConfig non-HMR development output', () => {
   it('leaves Analog on its default compiler', () => {
