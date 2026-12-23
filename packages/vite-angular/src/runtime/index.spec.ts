@@ -11,7 +11,7 @@ vi.mock('./reboot.js', () => ({
     Object.assign(this, { prepare: mocks.prepare, settled: mocks.settled, addHook: mocks.addHook });
   }),
 }));
-vi.mock('@nativescript/angular', () => ({}));
+vi.mock('@nativescript/angular', () => ({ runNativeScriptAngularApp: vi.fn() }));
 vi.mock('./experimental/route.js', () => ({ routeRestoration: { name: 'route restoration' } }));
 vi.mock('./experimental/dialog.js', () => ({ dialogRestoration: { name: 'dialog restoration' } }));
 
