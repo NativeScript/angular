@@ -1,3 +1,9 @@
+## 8.4.1 (2026-12-23)
+
+### 🩹 Fixes
+
+- **vite-angular:** HMR warnings in new apps and missing nsng at launch ([#216](https://github.com/NativeScript/angular/pull/216))
+
 ## 8.4.0 (2026-12-22)
 
 ### 🚀 Features
