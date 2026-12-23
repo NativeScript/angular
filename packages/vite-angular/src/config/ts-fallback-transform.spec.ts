@@ -170,6 +170,19 @@ describe('tsFallbackTransformPlugin (transform detection)', () => {
     expect(result).toBeNull();
   });
 
+  it('leaves compiled components alone when object keys look like type annotations', async () => {
+    const plugin = tsFallbackTransformPlugin();
+    const input = [
+      'class PersonComponent {}',
+      'i0.ɵsetClassMetadata(PersonComponent, [{ type: Component, args: [{ schemas: [], changeDetection: ChangeDetectionStrategy.OnPush }] }]);',
+      'function PersonComponent_HmrLoad(t) {',
+      '  import(/*@vite-ignore*/ i0.ɵɵgetReplaceMetadataURL(id, t, import.meta.url)).then((m) => m.default);',
+      '}',
+    ].join('\n');
+    const result = await callTsFallbackTransform(plugin, input, path.join(PROJECT_ROOT, 'src/app/person.component.ts'));
+    expect(result).toBeNull();
+  });
+
   it('skips files under node_modules and .vite regardless of content (third-party has its own pipeline)', async () => {
     const plugin = tsFallbackTransformPlugin();
     const input = 'export const x: any = 1;';

@@ -11,8 +11,9 @@
  * @internal
  */
 // Publishes `nsng` when it is evaluated. The entry boundary imports this module before the app
-// code does, so nothing else guarantees that order.
-import '@nativescript/angular';
+// code does, so nothing else guarantees that order. Has to be a re-export: `@nativescript/angular`
+// is marked side-effect free, so the dependency pre-bundle drops a bare or unused import of it.
+export { runNativeScriptAngularApp as ɵrunNativeScriptAngularApp } from '@nativescript/angular';
 import { hmrWarn } from './log.js';
 import { devApi, NSNG_API_VERSION } from './nsng.js';
 import { HmrReboots, type HmrRebootHook, type HmrRebootResult, type HmrRebootWindow } from './reboot.js';
