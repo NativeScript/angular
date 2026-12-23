@@ -1,4 +1,4 @@
-import { transformWithOxc, type Plugin } from 'vite';
+import { parseAstAsync, transformWithOxc, type Plugin } from 'vite';
 
 // Safety-net TypeScript fallback transform.
 //
@@ -41,11 +41,10 @@ import { transformWithOxc, type Plugin } from 'vite';
 //    warning rather than silently transforming them with oxc (which would
 //    emit a `@oxc-project/runtime/helpers/decorate` import that the app does
 //    not depend on, breaking Vite's import-analysis pass).
-//  * Regex-based detection — catches the tokens V8 would actually reject.
-//    False positives (running oxc on valid JS) are harmless because oxc with
-//    `lang: 'ts'` is a no-op on JS; false negatives would only surface as the
-//    same error the fix is designed to prevent, so the detector errs toward
-//    running the transform when in doubt.
+//  * Regex-based detection, confirmed by a parse. The regex is a cheap
+//    pre-filter that also matches plain JS such as `{ a, component: Foo }`;
+//    code that parses as JavaScript is left alone, because oxc's reprint drops
+//    comments like the `/*@vite-ignore*/` in Angular's HMR `import()`.
 
 const TS_ONLY_SYNTAX_RE = new RegExp(
   [
@@ -80,6 +79,15 @@ const ANGULAR_DECORATOR_RE = /@(?:Component|Directive|Injectable|NgModule|Pipe)\
 
 const TS_FALLBACK_SKIP_ID_RE = /(?:^|\/)(?:node_modules|\.vite)\//;
 
+async function isValidJavaScript(code: string): Promise<boolean> {
+  try {
+    await parseAstAsync(code);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface TsFallbackTransformPluginOptions {
   verbose?: boolean;
 }
@@ -98,6 +106,7 @@ export function tsFallbackTransformPlugin(opts?: TsFallbackTransformPluginOption
       if (TS_FALLBACK_SKIP_ID_RE.test(cleanId)) return null;
       if (ANGULAR_DECORATOR_RE.test(code)) return null;
       if (!TS_ONLY_SYNTAX_RE.test(code)) return null;
+      if (await isValidJavaScript(code)) return null;
 
       try {
         const lang = cleanId.endsWith('tsx') ? 'tsx' : cleanId.endsWith('jsx') ? 'jsx' : 'ts';
