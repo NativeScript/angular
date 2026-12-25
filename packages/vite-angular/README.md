@@ -19,7 +19,7 @@ import { angularConfig } from '@nativescript/vite-angular';
 export default defineConfig(({ mode }) => angularConfig({ mode }));
 ```
 
-`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, hmrTypeCheck?, experimentalHMRRouteReplay?, experimentalHMRDialogRestoration?, baseConfig? })`:
+`angularConfig({ mode, fileReplacements?, workspaceRoot?, typeCheck?, hmrTypeCheck?, experimentalHMRRouteReplay?, experimentalHMRDialogRestoration?, templateSourceLocations?, baseConfig? })`:
 
 - `fileReplacements`: Angular CLI style replacements (`environment.ts` → `environment.prod.ts`), applied by the Angular compiler as well as Vite.
 - `workspaceRoot`: the root `fileReplacements` paths are relative to. Defaults to the monorepo root when there is one.
@@ -32,6 +32,7 @@ export default defineConfig(({ mode }) => angularConfig({ mode }));
 
 - `hmrTypeCheck`: how `ns run` with HMR type-checks. `'file'` (the default) is Analog's per-file check above. `'program'` checks the whole program instead, the same check as `vite build`, on a worker thread after each save (debounced). Type errors are printed in the terminal, including errors an edit causes in files it didn't touch, but they don't block HMR: the edit still applies on the device. A result is printed when it changes, and once more when the errors are fixed. Each check reads the whole program again, so it takes about as long as the check in `vite build`.
 - `experimentalHMRRouteReplay`, `experimentalHMRDialogRestoration`: see [HMR](#hmr).
+- `templateSourceLocations`: `false` refuses a dev tool's request for them. See [Template source locations](#template-source-locations).
 - `baseConfig`: the options every `@nativescript/vite` flavor config takes, such as `offlineFallback` (what the app boots when the dev server is unreachable) and `dependencyConfigs` (which dependencies' `nativescript.vite.mjs` apply). See the `@nativescript/vite` README: `angularConfig({ mode, baseConfig: { offlineFallback: 'build' } })`.
 
 Set `NS_VITE_ANGULAR_LIVE_RELOAD=0` to turn in-place component updates off; every edit then restarts the app.
@@ -56,3 +57,16 @@ A reboot whose bootstrap fails keeps the saved state for the next one.
 The device side, `@nativescript/vite-angular/runtime`, is internal: the dev server loads it under HMR, and apps don't import it. Its exports can change or go away in any release, without notice, so don't rely on them to handle HMR in app code. Use Vite's own `import.meta.hot` API instead, or the `nsng` development API that `@nativescript/angular` publishes in development builds (`nsng.on('beforeDispose' | 'bootstrapped', …)`, see `docs/dev-api.md` in the `@nativescript/angular` repository).
 
 The runtime drives `@nativescript/angular` through `nsng`, so it needs an `@nativescript/angular` that publishes it, and `NativeDialogRef.config` to reopen dialogs.
+
+## Template source locations
+
+Tooling that maps a view to its template can ask the HMR dev server to compile the app with Angular's `enableTemplateSourceLocations`. It is off by default: without a request nothing changes, and release builds and `ns run --no-hmr` ignore requests. Once requested, each element a template creates has a `data-ng-source-location` property with its template file, offset, line and column, counted from 0 (`src/app/app.component.html@o:16,l:1,c:2`; an inline template's are in its component's `.ts` file). A tool requests it from the config function of its package's `nativescript.vite.mjs` (a plugin hook is too late):
+
+```js
+export default (config) => {
+  const plugin = config.plugins?.flat(Infinity).find((p) => p?.name === 'ns-angular-template-source-locations');
+  plugin?.api.requestTemplateSourceLocations();
+};
+```
+
+The compiler option comes from a tsconfig written to `node_modules/.ns-vite/tsconfig.angular-source-locations.json`, which extends the app's; type checking keeps the app's own. They stay off when TypeScript would read the app's tsconfig differently from that folder (no `files` or `include`, or `${configDir}`).
