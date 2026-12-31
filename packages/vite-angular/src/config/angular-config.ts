@@ -19,6 +19,7 @@ import { angularHmrPayloadRulesPlugins } from '../hmr/hmr-payload-rules-plugin.j
 import { angularUnlinkedPartialsGuardPlugin } from './unlinked-partials-guard.js';
 import { stripJsComments } from './strip-js-comments.js';
 import { tsFallbackTransformPlugin } from './ts-fallback-transform.js';
+import { angularWorkerBuildPlugins } from './worker-build.js';
 import { angularBuildTypeCheckPlugin } from './build-type-check.js';
 import { angularServeTypeCheckPlugin } from './serve-type-check.js';
 
@@ -416,6 +417,7 @@ export const angularConfig = ({
       // explosion and OOM while respecting the package's exports field in Vite 8.
       conditions: ['es2015'],
     },
+    worker: { plugins: angularWorkerBuildPlugins },
   });
 
   if (useSingleBundleDevOutput) {
