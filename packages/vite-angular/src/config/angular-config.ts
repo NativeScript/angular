@@ -22,6 +22,7 @@ import { tsFallbackTransformPlugin } from './ts-fallback-transform.js';
 import { angularWorkerBuildPlugins } from './worker-build.js';
 import { angularBuildTypeCheckPlugin } from './build-type-check.js';
 import { angularServeTypeCheckPlugin } from './serve-type-check.js';
+import { angularWorkerDevDefinesPlugin } from './worker-dev-defines.js';
 
 /**
  * In-place component HMR opt-out (`NS_VITE_ANGULAR_LIVE_RELOAD=0`).
@@ -310,6 +311,7 @@ function createAngularPlugins(opts: {
       : []),
     // Analog turns off Vite's TypeScript transform; this strips files outside the Angular program.
     ...(opts.hmrActive ? [tsFallbackTransformPlugin({ verbose })] : []),
+    ...(opts.hmrActive ? [angularWorkerDevDefinesPlugin()] : []),
     angularUnlinkedPartialsGuardPlugin(),
     ...(programCheckOnServe
       ? [angularServeTypeCheckPlugin({ tsconfig: tsConfig, fileReplacements: resolveFileReplacements() })]
