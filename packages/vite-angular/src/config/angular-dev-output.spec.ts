@@ -102,6 +102,18 @@ describe('angularConfig non-HMR development output', () => {
   });
 });
 
+describe('angularConfig worker plugins', () => {
+  it('adds its own after those of the base config', () => {
+    vi.mocked(baseConfig).mockReturnValueOnce({ worker: { plugins: () => [{ name: 'base-worker-plugin' }] } });
+    const plugins = angularConfig({ mode: 'production' }).worker?.plugins?.() ?? [];
+    expect(plugins.flat().map((plugin: any) => plugin?.name)).toEqual([
+      'base-worker-plugin',
+      'ns-angular-worker-typescript',
+      'ns-angular-worker-linker',
+    ]);
+  });
+});
+
 describe('angularConfig optimizeDeps', () => {
   it('leaves the dev dependency policy to the base config', () => {
     const config = angularConfig({ mode: 'development' });

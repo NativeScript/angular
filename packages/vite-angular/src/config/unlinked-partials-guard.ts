@@ -1,9 +1,9 @@
 import type { Plugin } from 'vite';
 
-const PARTIAL_DECLARATION = 'ɵɵngDeclare';
+export const PARTIAL_DECLARATION = 'ɵɵngDeclare';
 // Same exclusion as Angular's own linker check: these define the partial functions.
-const DEFINES_PARTIAL_FUNCTIONS = /[\\/]@angular[\\/](?:compiler|core)[\\/]/;
-const JS_ID = /\.[cm]?js(?:\?|$)/;
+export const DEFINES_PARTIAL_FUNCTIONS = /[\\/]@angular[\\/](?:compiler|core)[\\/]/;
+export const JS_ID = /\.[cm]?js(?:\?|$)/;
 
 /**
  * Fails the build when a bundled module still holds Angular partial declarations.
