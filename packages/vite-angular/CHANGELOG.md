@@ -1,3 +1,17 @@
+## 8.4.2 (2026-12-31)
+
+### 🩹 Fixes
+
+- **vite-angular:** keep define values in dev workers ([#221](https://github.com/NativeScript/angular/pull/221))
+- **vite-angular:** don't take a mention of @Component for a component ([#220](https://github.com/NativeScript/angular/pull/220))
+- **vite-angular:** let Vite's own full reload reach the device ([#219](https://github.com/NativeScript/angular/pull/219))
+- **vite-angular:** compile the code bundled into workers ([#218](https://github.com/NativeScript/angular/pull/218))
+
+### 🔥 Performance
+
+- **vite-angular:** recheck only what an edit affects ([#223](https://github.com/NativeScript/angular/pull/223))
+- **vite-angular:** type-check after a watch rebuild instead of blocking it ([#222](https://github.com/NativeScript/angular/pull/222))
+
 ## 8.4.1 (2026-12-23)
 
 ### 🩹 Fixes
