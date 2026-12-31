@@ -201,6 +201,7 @@ describe('angularBuildTypeCheckPlugin', () => {
   function run(plugin: ReturnType<typeof angularBuildTypeCheckPlugin>, ctx: ReturnType<typeof hookContext>) {
     const call = (hook: unknown, ...args: unknown[]) => (hook as (...a: unknown[]) => unknown).call(ctx, ...args);
     return {
+      configResolved: (logger: object) => call(plugin.configResolved, { logger }),
       buildStart: () => call(plugin.buildStart),
       buildEnd: (error?: Error) => call(plugin.buildEnd, error),
       closeBundle: () => call(plugin.closeBundle),
@@ -346,11 +347,11 @@ describe('angularBuildTypeCheckPlugin', () => {
       );
     });
 
-    it('watches the declaration files the check read, now and on later builds', async () => {
+    it('watches the declaration files the check read on later builds', async () => {
       const ctx = hookContext(true);
       // Read by the program but not reachable from the tsconfig's own files.
       const reference = fixture.at('types/from-program.d.ts');
-      const runner = fakeRunner({ failed: true, diagnostics: 'x', declarationFiles: [reference] });
+      const runner = fakeRunner({ failed: false, diagnostics: '', declarationFiles: [reference] });
       const hooks = run(
         angularBuildTypeCheckPlugin({
           tsconfig: fixture.at('tsconfig.json'),
@@ -362,8 +363,11 @@ describe('angularBuildTypeCheckPlugin', () => {
 
       hooks.buildStart();
       expect(watched(ctx)).not.toContain(reference);
-      await expect(hooks.buildEnd()).rejects.toThrow();
-      expect(watched(ctx)).toContain(reference);
+      hooks.closeBundle();
+      await vi.waitFor(() => {
+        hooks.buildStart();
+        expect(watched(ctx)).toContain(reference);
+      });
 
       ctx.addWatchFile.mockClear();
       hooks.buildStart();
@@ -392,6 +396,30 @@ describe('angularBuildTypeCheckPlugin', () => {
     });
   });
 
+  it('checks after a watch rebuild without holding it up, and reports type errors without failing it', async () => {
+    let finish!: (result: AngularTypeCheckResult) => void;
+    const runner = {
+      check: vi.fn(() => new Promise<AngularTypeCheckResult>((resolve) => (finish = resolve))),
+      close: vi.fn(),
+    };
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const ctx = hookContext(true);
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, createRunner: () => runner }), ctx);
+
+    hooks.configResolved(logger);
+    hooks.buildStart();
+    await hooks.buildEnd();
+    expect(runner.check).not.toHaveBeenCalled();
+
+    hooks.closeBundle();
+    expect(runner.check).toHaveBeenCalledTimes(1);
+    finish({ failed: true, diagnostics: 'src/a.ts:1:7 - error TS2322: nope' });
+    await vi.waitFor(() =>
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('TS2322'), { timestamp: true }),
+    );
+    expect(ctx.error).not.toHaveBeenCalled();
+  });
+
   it('keeps one runner across watch rebuilds and closes it with the watcher', async () => {
     const runner = fakeRunner({ failed: false, diagnostics: '' });
     const createRunner = vi.fn(() => runner);
@@ -401,6 +429,8 @@ describe('angularBuildTypeCheckPlugin', () => {
       hooks.buildStart();
       await hooks.buildEnd();
       hooks.closeBundle();
+      // Lets the check finish: a rebuild during one queues the next.
+      await new Promise((resolve) => setTimeout(resolve));
     }
     expect(createRunner).toHaveBeenCalledTimes(1);
     expect(runner.check).toHaveBeenCalledTimes(2);
