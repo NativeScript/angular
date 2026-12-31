@@ -2,7 +2,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type * as TS from 'typescript';
-import type { Plugin } from 'vite';
+import type { Logger, Plugin } from 'vite';
+import { BackgroundTypeCheck } from './background-type-check.js';
 
 export interface AngularTypeCheckRequest {
   tsconfig: string;
@@ -186,9 +187,11 @@ export function createWorkerTypeCheckRunner(): AngularTypeCheckRunner {
 /**
  * The whole-program type check for `vite build`, in place of Analog's
  * per-file check, which `angularConfig` leaves to the dev server. The check
- * starts in `buildStart` and is awaited in `buildEnd`; errors fail the build
- * (in `--watch`, only that rebuild, so the watcher keeps going, and edits to
- * the tsconfig or declaration files also trigger a rebuild).
+ * starts in `buildStart` and is awaited in `buildEnd`; errors fail the build.
+ *
+ * With `--watch` it runs after each rebuild instead and only reports, so a
+ * rebuild doesn't wait for a check that takes longer than it does. Edits to
+ * the tsconfig or declaration files also trigger a rebuild.
  */
 export function angularBuildTypeCheckPlugin(opts: {
   tsconfig: string;
@@ -198,28 +201,31 @@ export function angularBuildTypeCheckPlugin(opts: {
   createRunner?: () => AngularTypeCheckRunner;
 }): Plugin {
   const failOnError = opts.failOnError ?? true;
+  const createRunner = opts.createRunner ?? createWorkerTypeCheckRunner;
   const request: AngularTypeCheckRequest = { tsconfig: opts.tsconfig, fileReplacements: opts.fileReplacements };
+  let logger: Logger;
   let runner: AngularTypeCheckRunner | undefined;
   let pending: Promise<AngularTypeCheckResult | Error> | undefined;
-  let watchMode = false;
+  let background: BackgroundTypeCheck | undefined;
   let lastDeclarationFiles: readonly string[] = [];
-
-  const closeRunner = () => {
-    runner?.close();
-    runner = undefined;
-  };
 
   return {
     name: 'ns-angular-type-check',
     apply: 'build',
+    configResolved(config) {
+      logger = config.logger;
+    },
     buildStart() {
-      watchMode = !!this.meta.watchMode;
-      if (watchMode) {
+      if (this.meta.watchMode) {
         // Rolldown only watches modules in the bundle graph, and none of these are.
         const inputs = new Set([...typeCheckConfigInputs(opts.tsconfig), ...lastDeclarationFiles]);
         for (const file of inputs) this.addWatchFile(file);
+        background ??= new BackgroundTypeCheck(createRunner(), request, logger, (result) => {
+          lastDeclarationFiles = result.declarationFiles ?? lastDeclarationFiles;
+        });
+        return;
       }
-      runner ??= (opts.createRunner ?? createWorkerTypeCheckRunner)();
+      runner ??= createRunner();
       // Settled into a value so a build that fails before buildEnd leaves no unhandled rejection.
       pending = runner
         .check(request)
@@ -236,10 +242,6 @@ export function angularBuildTypeCheckPlugin(opts: {
         this.warn(message);
         return;
       }
-      if (watchMode && result.declarationFiles) {
-        lastDeclarationFiles = result.declarationFiles;
-        for (const file of lastDeclarationFiles) this.addWatchFile(file);
-      }
       if (result.failed) {
         const message = `TypeScript / Angular type errors:\n\n${result.diagnostics}`;
         if (failOnError) this.error(message);
@@ -249,10 +251,14 @@ export function angularBuildTypeCheckPlugin(opts: {
       }
     },
     closeBundle() {
-      if (!watchMode) closeRunner();
+      // Once the files are written, so the check doesn't compete with the rebuild for the CPU.
+      void background?.run();
+      runner?.close();
+      runner = undefined;
     },
     closeWatcher() {
-      closeRunner();
+      background?.close();
+      background = undefined;
     },
   };
 }
