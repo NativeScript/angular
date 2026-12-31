@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   angularBuildTypeCheckPlugin,
   createAngularTypeChecker,
@@ -113,6 +113,113 @@ describe('createAngularTypeChecker', () => {
     expect(await check({ tsconfig: tsconfig(), fileReplacements: [] })).toMatchObject({
       failed: false,
       diagnostics: '',
+    });
+  });
+
+  describe('after an edit', () => {
+    const child = (input: string, type = 'string') =>
+      [
+        "import { Component, input } from '@angular/core';",
+        `@Component({ selector: 'ns-child', template: '{{ ${input}() }}' })`,
+        `export class ChildComponent { ${input} = input.required<${type}>(); }`,
+        '',
+      ].join('\n');
+    const parent = [
+      "import { Component } from '@angular/core';",
+      "import { ChildComponent } from './child';",
+      "import { value } from './model';",
+      "@Component({ selector: 'ns-parent', imports: [ChildComponent], templateUrl: './parent.html' })",
+      'export class ParentComponent { value = value(); }',
+      '',
+    ].join('\n');
+    const project = {
+      'tsconfig.json': files['tsconfig.json'].replace('"files":["src/main.ts"]', '"include":["src/**/*.ts"]'),
+      'src/child.ts': child('label'),
+      'src/parent.ts': parent,
+      'src/parent.html': '<ns-child [label]="value" />',
+      'src/model.ts': "export const value = (): string => 'a';\n",
+      'src/other.ts': 'export const other = 1;\n',
+    };
+
+    let dir: string;
+    const at = (rel: string) => path.join(dir, rel);
+    const save = (rel: string, content: string) => fs.writeFileSync(at(rel), content);
+    const request = () => ({ tsconfig: at('tsconfig.json'), fileReplacements: [] });
+
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(root, 'edits-'));
+      fs.mkdirSync(at('src'));
+      for (const [rel, content] of Object.entries(project)) save(rel, content);
+    });
+
+    type Edit = [name: string, edit: () => void, code: string | undefined];
+    const cases: Record<string, Edit[]> = {
+      'another component’s template': [
+        ['renames an input', () => save('src/child.ts', child('title')), 'NG8002'],
+        ['follows it in the template', () => save('src/parent.html', '<ns-child [title]="value" />'), undefined],
+        ['changes its type', () => save('src/child.ts', child('title', 'number')), 'TS2322'],
+      ],
+      'a file further away': [
+        ['changes a type', () => save('src/model.ts', 'export const value = (): number => 1;\n'), 'TS2322'],
+        ['changes it back', () => save('src/model.ts', project['src/model.ts']), undefined],
+      ],
+      'files that come and go': [
+        ['imports a missing file', () => save('src/other.ts', "export { late } from './late';\n"), 'TS2307'],
+        ['creates it', () => save('src/late.ts', 'export const late = 1;\n'), undefined],
+        ['deletes it', () => fs.rmSync(at('src/late.ts')), 'TS2307'],
+      ],
+      'a template that comes and goes': [
+        ['deletes it', () => fs.rmSync(at('src/parent.html')), 'NG2008'],
+        ['creates it', () => save('src/parent.html', project['src/parent.html']), undefined],
+      ],
+      'a global declaration': [
+        [
+          'declares it with the wrong type',
+          () => {
+            save('src/globals.d.ts', 'declare const sdk: number;\n');
+            save('src/other.ts', 'export const other: string = sdk;\n');
+          },
+          'TS2322',
+        ],
+        ['fixes it', () => save('src/globals.d.ts', 'declare const sdk: string;\n'), undefined],
+      ],
+    };
+
+    it.each(Object.entries(cases))('reports what a new checker would: %s', async (_name, edits) => {
+      const check = createAngularTypeChecker();
+      expect(await check(request())).toMatchObject({ failed: false, diagnostics: '' });
+      for (const [name, edit, code] of edits) {
+        edit();
+        const result = await check(request());
+        expect(result, name).toEqual(await createAngularTypeChecker()(request()));
+        expect(result.failed, name).toBe(!!code);
+        if (code) expect(stripVTControlCharacters(result.diagnostics), name).toContain(code);
+      }
+    });
+
+    it('checks only the templates the edit affects and those with errors', async () => {
+      const ngc = await import('@angular/compiler-cli');
+      const { options, rootNames } = ngc.readConfiguration(at('tsconfig.json'));
+      const { compiler } = new ngc.NgtscProgram(rootNames, options, ngc.createCompilerHost({ options }));
+      const checked = vi.spyOn(Object.getPrototypeOf(compiler), 'getDiagnosticsForFile');
+      const checkedFiles = () =>
+        checked.mock.calls.map(([file]) => path.basename((file as { fileName: string }).fileName));
+
+      try {
+        save('src/broken.ts', child('label').replace('label() }}', 'missing }}').replaceAll('hild', 'roken'));
+        const check = createAngularTypeChecker();
+        await check(request());
+        // Angular's generated template code is new to the second check.
+        await check(request());
+
+        checked.mockClear();
+        save('src/parent.html', '<ns-child [label]="value" /> ');
+        const result = await check(request());
+        expect(checkedFiles().sort()).toEqual(['broken.ts', 'parent.ts']);
+        expect(result.diagnostics).toContain("'missing'");
+      } finally {
+        checked.mockRestore();
+      }
     });
   });
 }, 60_000);
