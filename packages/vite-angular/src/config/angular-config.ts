@@ -391,7 +391,6 @@ export const angularConfig = ({
   // From `mode`, not NODE_ENV: `vite build` sets NODE_ENV to production
   // before it loads the config.
   const hmrActive = mode === 'development' && !!getCliFlags()?.hmr;
-  const useSingleBundleDevOutput = mode === 'development' && !hmrActive;
   const plugins = createAngularPlugins({
     hmrActive,
     fileReplacements,
@@ -421,23 +420,6 @@ export const angularConfig = ({
     },
     worker: { plugins: angularWorkerBuildPlugins },
   });
-
-  if (useSingleBundleDevOutput) {
-    const build = (config.build ??= {}) as NonNullable<UserConfig['build']> as Record<string, any>;
-    const rolldownOptions = (build.rolldownOptions ??= {}) as Record<string, any>;
-    const outputConfigs = Array.isArray(rolldownOptions.output)
-      ? rolldownOptions.output
-      : [rolldownOptions.output ?? {}];
-
-    for (const output of outputConfigs) {
-      // Angular non-HMR reloads are more reliable when rebuilds keep a single boot bundle.
-      // This avoids watch-time chunk alias/name drift that can leave the native app reloading into stale split points.
-      delete output.chunkFileNames;
-      output.codeSplitting = false;
-    }
-
-    rolldownOptions.output = Array.isArray(rolldownOptions.output) ? outputConfigs : outputConfigs[0];
-  }
 
   return applyDependencyConfigs(config, {
     mode,

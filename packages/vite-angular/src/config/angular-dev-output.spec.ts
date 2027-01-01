@@ -71,12 +71,13 @@ describe('angularConfig non-HMR development output', () => {
     }
   });
 
-  it('disables chunk splitting for development rebuilds', () => {
-    const config = angularConfig({ mode: 'development' });
-    const output = (config.build as any).rolldownOptions.output;
+  it('keeps the base chunking strategy in development and production', () => {
+    for (const mode of ['development', 'production']) {
+      const config = angularConfig({ mode });
+      const output = (config.build as any).rolldownOptions.output;
 
-    expect(output.codeSplitting).toBe(false);
-    expect('chunkFileNames' in output).toBe(false);
+      expect(output).toEqual({ chunkFileNames: '[name]-[hash].mjs' });
+    }
   });
 
   it('keeps chunk splitting for the HMR build even when NODE_ENV is production', () => {
@@ -91,14 +92,6 @@ describe('angularConfig non-HMR development output', () => {
     } finally {
       vi.unstubAllEnvs();
     }
-  });
-
-  it('keeps the base chunking strategy outside development no-HMR mode', () => {
-    const config = angularConfig({ mode: 'production' });
-    const output = (config.build as any).rolldownOptions.output;
-
-    expect(output.codeSplitting).toBeUndefined();
-    expect(output.chunkFileNames).toBe('[name]-[hash].mjs');
   });
 });
 
