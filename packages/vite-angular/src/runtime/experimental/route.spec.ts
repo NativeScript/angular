@@ -1,3 +1,4 @@
+import { ErrorHandler } from '@angular/core';
 import { Subject } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,7 +17,7 @@ vi.mock('@angular/router', () => ({
 
 let route: typeof import('./route.js');
 
-function fakeRouter(url: string, { navigated = true } = {}) {
+function fakeRouter(url: string, { navigated = true, errorHandler = null as ErrorHandler | null } = {}) {
   const events = new Subject<unknown>();
   let current: object | null = null;
   const router = {
@@ -36,7 +37,9 @@ function fakeRouter(url: string, { navigated = true } = {}) {
       events.next(new mocks.NavigationEnd());
     },
   };
-  const injector = { get: (token: unknown) => (token === mocks.Router ? router : null) } as any;
+  const injector = {
+    get: (token: unknown) => (token === mocks.Router ? router : token === ErrorHandler ? errorHandler : null),
+  } as any;
   return { router, injector };
 }
 
@@ -104,6 +107,35 @@ describe('route restore', () => {
     await route.restoreRoute('primary', injector);
 
     expect(router.navigateByUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports what the routed component threw to the app's ErrorHandler, and does not replay again", async () => {
+    route.captureRoute('primary', fakeRouter('/detail/1').injector);
+    const errorHandler = { handleError: vi.fn() } as unknown as ErrorHandler;
+    const { router, injector } = fakeRouter('/', { errorHandler });
+    const thrown = new Error('thrown in ngOnInit');
+    router.navigateByUrl.mockImplementation(() => Promise.reject(thrown));
+
+    await route.restoreRoute('primary', injector);
+
+    expect(errorHandler.handleError).toHaveBeenCalledExactlyOnceWith(thrown);
+    expect(router.navigateByUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs the error with console.error when the app has no ErrorHandler', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      route.captureRoute('primary', fakeRouter('/detail/1').injector);
+      const { router, injector } = fakeRouter('/');
+      const thrown = new Error('thrown in a constructor');
+      router.navigateByUrl.mockImplementation(() => Promise.reject(thrown));
+
+      await route.restoreRoute('primary', injector);
+
+      expect(error).toHaveBeenCalledExactlyOnceWith(thrown);
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it('keeps the saved URL until an app restores it, across failed reboots', async () => {

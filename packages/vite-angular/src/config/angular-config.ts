@@ -16,6 +16,7 @@ import {
 import '../flavor.js';
 import { angularExperimentalRestorationPlugin } from '../hmr/experimental-restoration-plugin.js';
 import { angularHmrPayloadRulesPlugins } from '../hmr/hmr-payload-rules-plugin.js';
+import { angularTemplateSourceLocations } from '../hmr/template-source-locations-plugin.js';
 import { angularUnlinkedPartialsGuardPlugin } from './unlinked-partials-guard.js';
 import { stripJsComments } from './strip-js-comments.js';
 import { tsFallbackTransformPlugin } from './ts-fallback-transform.js';
@@ -139,6 +140,7 @@ export type HmrTypeCheck = 'file' | 'program';
 
 function createAngularPlugins(opts: {
   hmrActive: boolean;
+  templateSourceLocations: boolean;
   fileReplacements?: AngularFileReplacement[];
   workspaceRoot?: string;
   typeCheck: TypeCheckMode;
@@ -153,6 +155,9 @@ function createAngularPlugins(opts: {
   const componentToAssets = new Map<string, Set<string>>();
   const pendingComponentInvalidations = new Set<string>();
   const analogWorkspaceRoot = opts.workspaceRoot ?? getMonorepoWorkspaceRoot(process.cwd()) ?? process.cwd();
+  const sourceLocations = opts.templateSourceLocations
+    ? angularTemplateSourceLocations({ tsconfig: tsConfig, projectRoot })
+    : undefined;
   const resolveFileReplacements = () =>
     (opts.fileReplacements ?? []).flatMap((r) =>
       r.with
@@ -282,7 +287,7 @@ function createAngularPlugins(opts: {
       // NativeScript has no <link> to load stylesheet URLs; inline styles reach the
       // device in the component definition and style edits arrive as component updates.
       externalizeStyles: false,
-      tsconfig: tsConfig,
+      tsconfig: sourceLocations?.tsconfig ?? tsConfig,
       // Forward Angular-style file replacements (e.g. `environment.ts`
       // → `environment.stg.ts`) directly into the Analog plugin so the
       // Angular TypeScript host (which reads source files via its own
@@ -299,6 +304,7 @@ function createAngularPlugins(opts: {
       // 'program'`, it would repeat the whole-program check.
       disableTypeChecking: !(opts.typeCheck !== 'off' && opts.hmrActive) || programCheckOnServe,
     }),
+    ...(sourceLocations ? [sourceLocations.plugin] : []),
     ...(hmrAngularLiveReload ? angularHmrPayloadRulesPlugins({ workspaceRoot: analogWorkspaceRoot }) : []),
     ...(opts.hmrActive
       ? [
@@ -336,6 +342,7 @@ export const angularConfig = ({
   hmrTypeCheck,
   experimentalHMRRouteReplay,
   experimentalHMRDialogRestoration,
+  templateSourceLocations,
   baseConfig: baseConfigOptions,
 }: {
   mode: string;
@@ -385,6 +392,11 @@ export const angularConfig = ({
    * edited classes and the config they were opened with.
    */
   experimentalHMRDialogRestoration?: boolean;
+  /**
+   * `false` refuses a dev tool's request for Angular's template source locations on the HMR dev
+   * server (see `TemplateSourceLocationsApi`). They are off unless requested either way.
+   */
+  templateSourceLocations?: boolean;
   /** The options `@nativescript/vite`'s `baseConfig` takes, such as `offlineFallback` and `dependencyConfigs`. */
   baseConfig?: BaseConfigOptions;
 }): UserConfig => {
@@ -393,6 +405,7 @@ export const angularConfig = ({
   const hmrActive = mode === 'development' && !!getCliFlags()?.hmr;
   const plugins = createAngularPlugins({
     hmrActive,
+    templateSourceLocations: hmrActive && templateSourceLocations !== false,
     fileReplacements,
     workspaceRoot,
     typeCheck: resolveTypeCheckMode(typeCheck),

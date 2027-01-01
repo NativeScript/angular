@@ -5,3 +5,4 @@
 import './flavor.js';
 
 export { angularConfig, type AngularFileReplacement, type HmrTypeCheck } from './config/angular-config.js';
+export type { TemplateSourceLocationsApi } from './hmr/template-source-locations-plugin.js';
