@@ -39,6 +39,31 @@ describe('verifyAngularComponentOutput', () => {
     ).toBeUndefined();
   });
 
+  it.each([
+    ['a doc comment', '/**\n * Used by every `@Component({ ... })` of the app.\n */\nexport const token = 1;\n'],
+    ['a line comment', '// @Component({ selector: "Home" })\nexport const token = 1;\n'],
+    ['a string', `export const hint = "add @Component({ ... }) to the class";\n`],
+    ['a template literal', 'export const code = `\n@Component({ selector: "${name}" })\nclass Home {}`;\n'],
+  ])('passes a file that only mentions the decorator in %s', async (_where, mention) => {
+    expect(
+      await verifyAngularComponentOutput({ id: componentFile, code: 'export {};' }, async () => mention),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ['after a comment that mentions it', `/** A @Component({}) */\n${source}`],
+    [
+      'on a class inside a function',
+      `export function make() {\n${source.replace('export ', '')}return HomeComponent;\n}\n`,
+    ],
+    ['on a default export', source.replace('export class', 'export default class')],
+    ['in a file with a syntax error', `${source}export const = 1;\n`],
+  ])('rejects the uncompiled decorator %s', async (_where, component) => {
+    expect(
+      await verifyAngularComponentOutput({ id: componentFile, code: UNCOMPILED }, async () => component),
+    ).toBeInstanceOf(Error);
+  });
+
   it('rejects the uncompiled decorator with the template error and its position', async () => {
     fs.writeFileSync(
       path.join(dir, 'home.component.html'),

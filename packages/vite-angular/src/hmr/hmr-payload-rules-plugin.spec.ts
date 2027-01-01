@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as ts from 'typescript';
+import { createServer, type HotPayload } from 'vite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -192,6 +193,68 @@ describe('angularHmrPayloadRulesPlugins', () => {
       await runHook(ctx);
       ctx.modules = [];
       expect(runPostHook(ctx)).toBeUndefined();
+    });
+  });
+
+  describe("Vite's own full reload", () => {
+    const viteReload = (file: string) => ({
+      type: 'full-reload',
+      path: '*',
+      triggeredBy: file.split(path.sep).join('/'),
+    });
+
+    it('goes out for a class change, which it brings to the device', async () => {
+      await runHook(saveContext(homeFile, HOME_SOURCE.replace('signal(0)', 'signal(10)')));
+      channel.channel.send(viteReload(homeFile));
+      sendHomeUpdate(3);
+      expect(channel.sent).toEqual([
+        [viteReload(homeFile)],
+        ['angular:component-update', { id: homeId(), timestamp: 3 }],
+      ]);
+    });
+
+    it('goes out for the root component', () => {
+      channel.channel.send(viteReload(rootFile));
+      expect(channel.sent).toEqual([[viteReload(rootFile)]]);
+    });
+
+    it('goes out when a worker loads the edited module too', async () => {
+      const shared = path.join(workspace, 'src/shared.ts');
+      fs.writeFileSync(shared, 'export const value = 1;\n');
+      fs.writeFileSync(path.join(workspace, 'src/main.ts'), `import './shared';\nimport.meta.hot?.accept();\n`);
+      fs.writeFileSync(path.join(workspace, 'src/sample.worker.ts'), `import './shared';\n`);
+      const sent: HotPayload[] = [];
+      const server = await createServer({
+        configFile: false,
+        root: workspace,
+        logLevel: 'silent',
+        server: { middlewareMode: true, ws: false, watch: null },
+        optimizeDeps: { noDiscovery: true },
+        plugins: [
+          {
+            name: 'record-sent-payloads',
+            configureServer(server) {
+              server.ws.send = (payload: HotPayload) => void sent.push(payload);
+            },
+          },
+          angularHmrPayloadRulesPlugins({
+            workspaceRoot: workspace,
+            projectRoot: workspace,
+            resolveRoot: () => null,
+            loadTypeScript: () => ts,
+          }),
+        ],
+      });
+      try {
+        await server.transformRequest('/src/main.ts');
+        await server.transformRequest('/src/sample.worker.ts?worker_file&type=module');
+        await server.transformRequest('/src/shared.ts');
+        fs.writeFileSync(shared, 'export const value = 2;\n');
+        server.watcher.emit('change', shared);
+        await vi.waitFor(() => expect(sent).toEqual([viteReload(shared)]));
+      } finally {
+        await server.close();
+      }
     });
   });
 

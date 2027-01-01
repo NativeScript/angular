@@ -71,12 +71,13 @@ describe('angularConfig non-HMR development output', () => {
     }
   });
 
-  it('disables chunk splitting for development rebuilds', () => {
-    const config = angularConfig({ mode: 'development' });
-    const output = (config.build as any).rolldownOptions.output;
+  it('keeps the base chunking strategy in development and production', () => {
+    for (const mode of ['development', 'production']) {
+      const config = angularConfig({ mode });
+      const output = (config.build as any).rolldownOptions.output;
 
-    expect(output.codeSplitting).toBe(false);
-    expect('chunkFileNames' in output).toBe(false);
+      expect(output).toEqual({ chunkFileNames: '[name]-[hash].mjs' });
+    }
   });
 
   it('keeps chunk splitting for the HMR build even when NODE_ENV is production', () => {
@@ -92,13 +93,17 @@ describe('angularConfig non-HMR development output', () => {
       vi.unstubAllEnvs();
     }
   });
+});
 
-  it('keeps the base chunking strategy outside development no-HMR mode', () => {
-    const config = angularConfig({ mode: 'production' });
-    const output = (config.build as any).rolldownOptions.output;
-
-    expect(output.codeSplitting).toBeUndefined();
-    expect(output.chunkFileNames).toBe('[name]-[hash].mjs');
+describe('angularConfig worker plugins', () => {
+  it('adds its own after those of the base config', () => {
+    vi.mocked(baseConfig).mockReturnValueOnce({ worker: { plugins: () => [{ name: 'base-worker-plugin' }] } });
+    const plugins = angularConfig({ mode: 'production' }).worker?.plugins?.() ?? [];
+    expect(plugins.flat().map((plugin: any) => plugin?.name)).toEqual([
+      'base-worker-plugin',
+      'ns-angular-worker-typescript',
+      'ns-angular-worker-linker',
+    ]);
   });
 });
 

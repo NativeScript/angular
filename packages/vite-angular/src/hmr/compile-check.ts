@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { parseAstAsync } from 'vite';
 
 const COMPONENT_DECORATOR_RE = /@Component\s*\(/;
 const SCRIPT_RE = /\.[cm]?tsx?$/;
@@ -54,6 +55,24 @@ async function findTemplateProblem(componentFile: string, source: string): Promi
   }
 }
 
+function containsComponentDecorator(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(containsComponentDecorator);
+  if (!node || typeof node !== 'object') return false;
+  const { type, expression } = node as { type?: string; expression?: { callee?: { name?: string } } };
+  if (type === 'Decorator' && expression?.callee?.name === 'Component') return true;
+  return Object.values(node).some(containsComponentDecorator);
+}
+
+/** Whether a class in `source` has a `@Component(...)` decorator; the text alone also matches comments and strings. */
+async function declaresComponent(file: string, source: string): Promise<boolean> {
+  if (!COMPONENT_DECORATOR_RE.test(source)) return false;
+  try {
+    return containsComponentDecorator(await parseAstAsync(source, { lang: file.endsWith('x') ? 'tsx' : 'ts' }));
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Rejects the output of a component Angular failed to compile. Its compiler
  * then emits the plain, uncompiled `@Component` decorator instead of the
@@ -67,7 +86,7 @@ export async function verifyAngularComponentOutput(
   if (!SCRIPT_RE.test(file) || file.includes('/node_modules/')) return undefined;
   if (module.code.includes('ɵcmp') || module.code.includes('ɵɵdefineComponent')) return undefined;
   const source = await readSource(file).catch(() => '');
-  if (!COMPONENT_DECORATOR_RE.test(source)) return undefined;
+  if (!(await declaresComponent(file, source))) return undefined;
 
   const problem = await findTemplateProblem(file, source);
   const where = problem?.line ? `${problem.file}:${problem.line}:${problem.column}` : (problem?.file ?? file);

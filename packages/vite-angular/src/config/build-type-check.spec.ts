@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   angularBuildTypeCheckPlugin,
   createAngularTypeChecker,
@@ -115,6 +115,113 @@ describe('createAngularTypeChecker', () => {
       diagnostics: '',
     });
   });
+
+  describe('after an edit', () => {
+    const child = (input: string, type = 'string') =>
+      [
+        "import { Component, input } from '@angular/core';",
+        `@Component({ selector: 'ns-child', template: '{{ ${input}() }}' })`,
+        `export class ChildComponent { ${input} = input.required<${type}>(); }`,
+        '',
+      ].join('\n');
+    const parent = [
+      "import { Component } from '@angular/core';",
+      "import { ChildComponent } from './child';",
+      "import { value } from './model';",
+      "@Component({ selector: 'ns-parent', imports: [ChildComponent], templateUrl: './parent.html' })",
+      'export class ParentComponent { value = value(); }',
+      '',
+    ].join('\n');
+    const project = {
+      'tsconfig.json': files['tsconfig.json'].replace('"files":["src/main.ts"]', '"include":["src/**/*.ts"]'),
+      'src/child.ts': child('label'),
+      'src/parent.ts': parent,
+      'src/parent.html': '<ns-child [label]="value" />',
+      'src/model.ts': "export const value = (): string => 'a';\n",
+      'src/other.ts': 'export const other = 1;\n',
+    };
+
+    let dir: string;
+    const at = (rel: string) => path.join(dir, rel);
+    const save = (rel: string, content: string) => fs.writeFileSync(at(rel), content);
+    const request = () => ({ tsconfig: at('tsconfig.json'), fileReplacements: [] });
+
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(root, 'edits-'));
+      fs.mkdirSync(at('src'));
+      for (const [rel, content] of Object.entries(project)) save(rel, content);
+    });
+
+    type Edit = [name: string, edit: () => void, code: string | undefined];
+    const cases: Record<string, Edit[]> = {
+      'another component’s template': [
+        ['renames an input', () => save('src/child.ts', child('title')), 'NG8002'],
+        ['follows it in the template', () => save('src/parent.html', '<ns-child [title]="value" />'), undefined],
+        ['changes its type', () => save('src/child.ts', child('title', 'number')), 'TS2322'],
+      ],
+      'a file further away': [
+        ['changes a type', () => save('src/model.ts', 'export const value = (): number => 1;\n'), 'TS2322'],
+        ['changes it back', () => save('src/model.ts', project['src/model.ts']), undefined],
+      ],
+      'files that come and go': [
+        ['imports a missing file', () => save('src/other.ts', "export { late } from './late';\n"), 'TS2307'],
+        ['creates it', () => save('src/late.ts', 'export const late = 1;\n'), undefined],
+        ['deletes it', () => fs.rmSync(at('src/late.ts')), 'TS2307'],
+      ],
+      'a template that comes and goes': [
+        ['deletes it', () => fs.rmSync(at('src/parent.html')), 'NG2008'],
+        ['creates it', () => save('src/parent.html', project['src/parent.html']), undefined],
+      ],
+      'a global declaration': [
+        [
+          'declares it with the wrong type',
+          () => {
+            save('src/globals.d.ts', 'declare const sdk: number;\n');
+            save('src/other.ts', 'export const other: string = sdk;\n');
+          },
+          'TS2322',
+        ],
+        ['fixes it', () => save('src/globals.d.ts', 'declare const sdk: string;\n'), undefined],
+      ],
+    };
+
+    it.each(Object.entries(cases))('reports what a new checker would: %s', async (_name, edits) => {
+      const check = createAngularTypeChecker();
+      expect(await check(request())).toMatchObject({ failed: false, diagnostics: '' });
+      for (const [name, edit, code] of edits) {
+        edit();
+        const result = await check(request());
+        expect(result, name).toEqual(await createAngularTypeChecker()(request()));
+        expect(result.failed, name).toBe(!!code);
+        if (code) expect(stripVTControlCharacters(result.diagnostics), name).toContain(code);
+      }
+    });
+
+    it('checks only the templates the edit affects and those with errors', async () => {
+      const ngc = await import('@angular/compiler-cli');
+      const { options, rootNames } = ngc.readConfiguration(at('tsconfig.json'));
+      const { compiler } = new ngc.NgtscProgram(rootNames, options, ngc.createCompilerHost({ options }));
+      const checked = vi.spyOn(Object.getPrototypeOf(compiler), 'getDiagnosticsForFile');
+      const checkedFiles = () =>
+        checked.mock.calls.map(([file]) => path.basename((file as { fileName: string }).fileName));
+
+      try {
+        save('src/broken.ts', child('label').replace('label() }}', 'missing }}').replaceAll('hild', 'roken'));
+        const check = createAngularTypeChecker();
+        await check(request());
+        // Angular's generated template code is new to the second check.
+        await check(request());
+
+        checked.mockClear();
+        save('src/parent.html', '<ns-child [label]="value" /> ');
+        const result = await check(request());
+        expect(checkedFiles().sort()).toEqual(['broken.ts', 'parent.ts']);
+        expect(result.diagnostics).toContain("'missing'");
+      } finally {
+        checked.mockRestore();
+      }
+    });
+  });
 }, 60_000);
 
 // Outside any node_modules, whose declaration files are never watched.
@@ -201,6 +308,7 @@ describe('angularBuildTypeCheckPlugin', () => {
   function run(plugin: ReturnType<typeof angularBuildTypeCheckPlugin>, ctx: ReturnType<typeof hookContext>) {
     const call = (hook: unknown, ...args: unknown[]) => (hook as (...a: unknown[]) => unknown).call(ctx, ...args);
     return {
+      configResolved: (logger: object) => call(plugin.configResolved, { logger }),
       buildStart: () => call(plugin.buildStart),
       buildEnd: (error?: Error) => call(plugin.buildEnd, error),
       closeBundle: () => call(plugin.closeBundle),
@@ -346,11 +454,11 @@ describe('angularBuildTypeCheckPlugin', () => {
       );
     });
 
-    it('watches the declaration files the check read, now and on later builds', async () => {
+    it('watches the declaration files the check read on later builds', async () => {
       const ctx = hookContext(true);
       // Read by the program but not reachable from the tsconfig's own files.
       const reference = fixture.at('types/from-program.d.ts');
-      const runner = fakeRunner({ failed: true, diagnostics: 'x', declarationFiles: [reference] });
+      const runner = fakeRunner({ failed: false, diagnostics: '', declarationFiles: [reference] });
       const hooks = run(
         angularBuildTypeCheckPlugin({
           tsconfig: fixture.at('tsconfig.json'),
@@ -362,8 +470,11 @@ describe('angularBuildTypeCheckPlugin', () => {
 
       hooks.buildStart();
       expect(watched(ctx)).not.toContain(reference);
-      await expect(hooks.buildEnd()).rejects.toThrow();
-      expect(watched(ctx)).toContain(reference);
+      hooks.closeBundle();
+      await vi.waitFor(() => {
+        hooks.buildStart();
+        expect(watched(ctx)).toContain(reference);
+      });
 
       ctx.addWatchFile.mockClear();
       hooks.buildStart();
@@ -392,6 +503,30 @@ describe('angularBuildTypeCheckPlugin', () => {
     });
   });
 
+  it('checks after a watch rebuild without holding it up, and reports type errors without failing it', async () => {
+    let finish!: (result: AngularTypeCheckResult) => void;
+    const runner = {
+      check: vi.fn(() => new Promise<AngularTypeCheckResult>((resolve) => (finish = resolve))),
+      close: vi.fn(),
+    };
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const ctx = hookContext(true);
+    const hooks = run(angularBuildTypeCheckPlugin({ ...options, createRunner: () => runner }), ctx);
+
+    hooks.configResolved(logger);
+    hooks.buildStart();
+    await hooks.buildEnd();
+    expect(runner.check).not.toHaveBeenCalled();
+
+    hooks.closeBundle();
+    expect(runner.check).toHaveBeenCalledTimes(1);
+    finish({ failed: true, diagnostics: 'src/a.ts:1:7 - error TS2322: nope' });
+    await vi.waitFor(() =>
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('TS2322'), { timestamp: true }),
+    );
+    expect(ctx.error).not.toHaveBeenCalled();
+  });
+
   it('keeps one runner across watch rebuilds and closes it with the watcher', async () => {
     const runner = fakeRunner({ failed: false, diagnostics: '' });
     const createRunner = vi.fn(() => runner);
@@ -401,6 +536,8 @@ describe('angularBuildTypeCheckPlugin', () => {
       hooks.buildStart();
       await hooks.buildEnd();
       hooks.closeBundle();
+      // Lets the check finish: a rebuild during one queues the next.
+      await new Promise((resolve) => setTimeout(resolve));
     }
     expect(createRunner).toHaveBeenCalledTimes(1);
     expect(runner.check).toHaveBeenCalledTimes(2);

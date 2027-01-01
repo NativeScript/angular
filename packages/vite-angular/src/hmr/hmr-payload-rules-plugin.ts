@@ -95,7 +95,7 @@ export function installAngularHmrRules(channel: HotChannelLike, state: AngularHm
     const payload = normalizeWsSendArgs(args);
     // Analog full-reloads a component .ts edit it can't update in place; the rules plugin hands
     // that edit back to Vite instead, which propagates it to the entry for a soft reboot.
-    const triggeredBy = fullReloadTrigger(payload);
+    const triggeredBy = analogReloadTrigger(payload);
     if (triggeredBy && state.rebootsThroughEntry?.(triggeredBy)) return;
     const result = applyComponentUpdateRules(payload, {
       idBases: state.idBases,
@@ -145,9 +145,14 @@ function isEntryUpdate(payload: unknown, entryUrl: string | undefined): boolean 
   );
 }
 
-function fullReloadTrigger(payload: unknown): string | undefined {
-  const p = payload as { type?: unknown; triggeredBy?: unknown } | null;
-  return !!p && p.type === 'full-reload' && typeof p.triggeredBy === 'string' ? p.triggeredBy : undefined;
+/**
+ * The edited file behind a full reload sent by Analog, which never sets a `path`. Vite's own always has one: it
+ * goes out when an edit reaches a module nothing accepts, such as a worker entry, and no entry update replaces it.
+ */
+function analogReloadTrigger(payload: unknown): string | undefined {
+  const p = payload as { type?: unknown; path?: unknown; triggeredBy?: unknown } | null;
+  if (p?.type !== 'full-reload' || p.path !== undefined) return undefined;
+  return typeof p.triggeredBy === 'string' ? p.triggeredBy : undefined;
 }
 
 function isPageReload(payload: unknown): boolean {

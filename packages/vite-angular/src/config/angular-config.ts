@@ -20,8 +20,10 @@ import { angularTemplateSourceLocations } from '../hmr/template-source-locations
 import { angularUnlinkedPartialsGuardPlugin } from './unlinked-partials-guard.js';
 import { stripJsComments } from './strip-js-comments.js';
 import { tsFallbackTransformPlugin } from './ts-fallback-transform.js';
+import { angularWorkerBuildPlugins } from './worker-build.js';
 import { angularBuildTypeCheckPlugin } from './build-type-check.js';
 import { angularServeTypeCheckPlugin } from './serve-type-check.js';
+import { angularWorkerDevDefinesPlugin } from './worker-dev-defines.js';
 
 /**
  * In-place component HMR opt-out (`NS_VITE_ANGULAR_LIVE_RELOAD=0`).
@@ -316,6 +318,7 @@ function createAngularPlugins(opts: {
       : []),
     // Analog turns off Vite's TypeScript transform; this strips files outside the Angular program.
     ...(opts.hmrActive ? [tsFallbackTransformPlugin({ verbose })] : []),
+    ...(opts.hmrActive ? [angularWorkerDevDefinesPlugin()] : []),
     angularUnlinkedPartialsGuardPlugin(),
     ...(programCheckOnServe
       ? [angularServeTypeCheckPlugin({ tsconfig: tsConfig, fileReplacements: resolveFileReplacements() })]
@@ -401,7 +404,6 @@ export const angularConfig = ({
   // From `mode`, not NODE_ENV: `vite build` sets NODE_ENV to production
   // before it loads the config.
   const hmrActive = mode === 'development' && !!getCliFlags()?.hmr;
-  const useSingleBundleDevOutput = mode === 'development' && !hmrActive;
   const plugins = createAngularPlugins({
     hmrActive,
     templateSourceLocations: hmrActive && templateSourceLocations !== false,
@@ -430,24 +432,8 @@ export const angularConfig = ({
       // explosion and OOM while respecting the package's exports field in Vite 8.
       conditions: ['es2015'],
     },
+    worker: { plugins: angularWorkerBuildPlugins },
   });
-
-  if (useSingleBundleDevOutput) {
-    const build = (config.build ??= {}) as NonNullable<UserConfig['build']> as Record<string, any>;
-    const rolldownOptions = (build.rolldownOptions ??= {}) as Record<string, any>;
-    const outputConfigs = Array.isArray(rolldownOptions.output)
-      ? rolldownOptions.output
-      : [rolldownOptions.output ?? {}];
-
-    for (const output of outputConfigs) {
-      // Angular non-HMR reloads are more reliable when rebuilds keep a single boot bundle.
-      // This avoids watch-time chunk alias/name drift that can leave the native app reloading into stale split points.
-      delete output.chunkFileNames;
-      output.codeSplitting = false;
-    }
-
-    rolldownOptions.output = Array.isArray(rolldownOptions.output) ? outputConfigs : outputConfigs[0];
-  }
 
   return applyDependencyConfigs(config, {
     mode,
