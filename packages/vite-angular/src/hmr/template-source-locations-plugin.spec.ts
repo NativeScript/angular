@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@nativescript/vite/framework', () => ({
@@ -10,7 +14,11 @@ vi.mock('../config/template-source-locations.js', () => ({
 
 import type { ConfigEnv, ResolvedConfig, UserConfig } from 'vite';
 import { templateSourceLocationsTsconfig } from '../config/template-source-locations.js';
-import { angularTemplateSourceLocations, ELEMENT_HAS_ATTRIBUTE_SHIM } from './template-source-locations-plugin.js';
+import {
+  angularTemplateSourceLocations,
+  ELEMENT_HAS_ATTRIBUTE_SHIM,
+  withElementHasAttributeShim,
+} from './template-source-locations-plugin.js';
 
 const APP_TSCONFIG = '/app/tsconfig.app.json';
 const WRAPPER = '/app/node_modules/.ns-vite/tsconfig.angular-source-locations.json';
@@ -41,9 +49,7 @@ function setup() {
 
 /** Runs the shim with `module` in place of `@nativescript/angular`. */
 function installShim(module: unknown): void {
-  const importLine = "import * as __nsNgAngular from '@nativescript/angular';";
-  expect(ELEMENT_HAS_ATTRIBUTE_SHIM.startsWith(importLine)).toBe(true);
-  new Function('__nsNgAngular', ELEMENT_HAS_ATTRIBUTE_SHIM.slice(importLine.length))(module);
+  new Function('__nsNgAngular', ELEMENT_HAS_ATTRIBUTE_SHIM)(module);
 }
 
 /** Stands in for `ɵViewUtil`: `createView` builds whatever class is registered for `name`. */
@@ -74,8 +80,8 @@ describe('angularTemplateSourceLocations', () => {
 
     expect(start()).toBe(true);
     expect(tsconfig()).toBe(WRAPPER);
-    expect(wrapper).toHaveBeenCalledExactlyOnceWith(APP_TSCONFIG, '/app');
-    expect(transform('/app/src/main.ts?t=1')).toEqual({ code: `${ELEMENT_HAS_ATTRIBUTE_SHIM}export {};\n`, map: null });
+    expect(wrapper).toHaveBeenCalledExactlyOnceWith(APP_TSCONFIG, '/app', expect.any(Function));
+    expect(transform('/app/src/main.ts?t=1')).toEqual({ code: withElementHasAttributeShim('export {};\n'), map: null });
     expect(transform('/app/src/app/app.component.ts')).toBeNull();
     expect(transform('/app/src/main.ts', 'ssr')).toBeNull();
     expect(tsconfig()).toBe(WRAPPER);
@@ -102,27 +108,97 @@ describe('angularTemplateSourceLocations', () => {
     expect(wrapper).not.toHaveBeenCalled();
   });
 
-  it('is left out of a build', () => {
-    const { plugin, start } = setup();
+  it("is left out of a build, which compiles with the app's tsconfig", () => {
+    const { tsconfig, plugin, start } = setup();
     plugin.api.requestTemplateSourceLocations();
 
     expect(start('build')).toBe(false);
+    expect(tsconfig()).toBe(APP_TSCONFIG);
+    expect(wrapper).not.toHaveBeenCalled();
   });
 
-  it('stays off when the tsconfig cannot be wrapped', () => {
-    wrapper.mockReturnValue(undefined);
+  it('stays off, warning once with the reason, when the tsconfig cannot be wrapped', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      wrapper.mockImplementation((_tsconfig, _projectRoot, onOff) => {
+        onOff?.('TypeScript reads other compiler options through it: rootDir');
+        return undefined;
+      });
+      const { tsconfig, plugin, start, transform } = setup();
+      plugin.api.requestTemplateSourceLocations();
+      expect(start()).toBe(true);
+
+      expect(tsconfig()).toBe(APP_TSCONFIG);
+      expect(transform('/app/src/main.ts')).toBeNull();
+      expect(tsconfig()).toBe(APP_TSCONFIG);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        '[@nativescript/vite-angular] Template source locations were requested but are off: TypeScript reads other compiler options through it: rootDir.',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('compiles with the app tsconfig when Analog reads it before Vite filters the plugins', () => {
     const { tsconfig, plugin, start, transform } = setup();
     plugin.api.requestTemplateSourceLocations();
-    expect(start()).toBe(true);
 
     expect(tsconfig()).toBe(APP_TSCONFIG);
+    expect(start()).toBe(true);
+    expect(tsconfig()).toBe(APP_TSCONFIG);
     expect(transform('/app/src/main.ts')).toBeNull();
+    expect(wrapper).not.toHaveBeenCalled();
   });
 });
 
 describe('ELEMENT_HAS_ATTRIBUTE_SHIM', () => {
-  it('is one line', () => {
+  it("keeps the entry's lines, with the shim on its first and the import after its last", () => {
     expect(ELEMENT_HAS_ATTRIBUTE_SHIM).not.toContain('\n');
+    expect(ELEMENT_HAS_ATTRIBUTE_SHIM).not.toMatch(/\bimport\b/);
+
+    const entry = "import './polyfills';\nbootstrap();\n";
+    const lines = withElementHasAttributeShim(entry).split('\n');
+    expect(lines).toEqual([
+      `${ELEMENT_HAS_ATTRIBUTE_SHIM}import './polyfills';`,
+      'bootstrap();',
+      '',
+      "import * as __nsNgAngular from '@nativescript/angular';",
+      '',
+    ]);
+  });
+
+  it("patches after every import of the entry has evaluated and before the entry's body runs", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vite-angular-shim-order-'));
+    try {
+      const files: Record<string, string> = {
+        'polyfills.mjs': "globalThis.order = ['polyfills'];\n",
+        'zone.mjs': "globalThis.order.push('zone');\n",
+        'ns-angular.mjs': [
+          "globalThis.order.push('@nativescript/angular');",
+          'class ViewUtil { createView(name) { return { nodeName: name }; } }',
+          'globalThis.ViewUtil = ViewUtil;',
+          'export const ɵViewUtil = { ViewUtil };',
+          '',
+        ].join('\n'),
+        'main.mjs': withElementHasAttributeShim(
+          [
+            "import './polyfills.mjs';",
+            "import './zone.mjs';",
+            "globalThis.order.push('bootstrap: hasAttribute is a ' + typeof new globalThis.ViewUtil().createView('Label').hasAttribute);",
+            'console.log(JSON.stringify(globalThis.order));',
+            '',
+          ].join('\n'),
+        ).replace("'@nativescript/angular'", "'./ns-angular.mjs'"),
+      };
+      for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), content);
+
+      const order = JSON.parse(execFileSync(process.execPath, [path.join(dir, 'main.mjs')], { encoding: 'utf8' }));
+
+      expect(order.at(-1)).toBe('bootstrap: hasAttribute is a function');
+      expect(order.slice(0, -1).sort()).toEqual(['@nativescript/angular', 'polyfills', 'zone']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('gives each created element without one a hasAttribute that reads the property the renderer sets', () => {
@@ -163,9 +239,24 @@ describe('ELEMENT_HAS_ATTRIBUTE_SHIM', () => {
     expect((new module.ɵViewUtil.ViewUtil().createView('Shape') as Element).hasAttribute(ATTRIBUTE)).toBe(false);
   });
 
-  it('leaves a @nativescript/angular without ViewUtil.createView alone', () => {
-    for (const module of [{}, { ɵViewUtil: {} }, { ɵViewUtil: { ViewUtil: class {} } }]) {
-      expect(() => installShim(module)).not.toThrow();
+  it('warns once per process, naming the cause, when @nativescript/angular has no ViewUtil.createView', () => {
+    const warned = Symbol.for('@nativescript/vite-angular:createView.hasAttribute.warned');
+    const global = globalThis as Record<symbol, unknown>;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const module of [{}, { ɵViewUtil: {} }, { ɵViewUtil: { ViewUtil: class {} } }]) {
+        delete global[warned];
+        warn.mockClear();
+        expect(() => installShim(module)).not.toThrow();
+        expect(() => installShim(module)).not.toThrow();
+        expect(warn).toHaveBeenCalledOnce();
+        expect(warn.mock.calls[0][0]).toMatch(
+          /installed @nativescript\/angular does not export ɵViewUtil\.ViewUtil\.prototype\.createView.*hasAttribute is not a function/,
+        );
+      }
+    } finally {
+      delete global[warned];
+      warn.mockRestore();
     }
   });
 });

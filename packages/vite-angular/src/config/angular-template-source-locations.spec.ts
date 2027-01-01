@@ -33,8 +33,8 @@ import { angularConfig } from './angular-config.js';
 import { angularServeTypeCheckPlugin } from './serve-type-check.js';
 import { templateSourceLocationsTsconfig } from './template-source-locations.js';
 import {
-  ELEMENT_HAS_ATTRIBUTE_SHIM,
   type TemplateSourceLocationsApi,
+  withElementHasAttributeShim,
 } from '../hmr/template-source-locations-plugin.js';
 
 const APP_TSCONFIG = '/app/tsconfig.app.json';
@@ -61,7 +61,10 @@ afterEach(() => {
   wrapper.mockClear();
 });
 
-function build(options: Parameters<typeof angularConfig>[0], { requested = false } = {}) {
+function build(
+  options: Parameters<typeof angularConfig>[0],
+  { requested = false, viteCommand = undefined as ConfigEnv['command'] | undefined } = {},
+) {
   vi.mocked(angular).mockClear();
   dependencyConfig.current = requested ? toolDependencyConfig : undefined;
   const config = angularConfig(options);
@@ -69,7 +72,8 @@ function build(options: Parameters<typeof angularConfig>[0], { requested = false
   const tsconfig = analogOptions.tsconfig;
   const plugins = ((config.plugins ?? []) as unknown[]).flat(Infinity) as Plugin[];
   // Vite filters the plugins by `apply` before any hook, so before Analog reads its tsconfig.
-  const command: ConfigEnv['command'] = options.mode === 'development' && getCliFlags()?.hmr ? 'serve' : 'build';
+  const command: ConfigEnv['command'] =
+    viteCommand ?? (options.mode === 'development' && getCliFlags()?.hmr ? 'serve' : 'build');
   const applied = plugins.filter((p) =>
     typeof p?.apply === 'function' ? p.apply({}, { command, mode: options.mode }) : !p?.apply || p.apply === command,
   );
@@ -125,8 +129,21 @@ describe('angularConfig template source locations', () => {
     const { resolvedTsconfig, transformEntry } = build({ mode: 'development' }, { requested: true });
 
     expect(resolvedTsconfig).toBe(WRAPPER);
-    expect(wrapper).toHaveBeenCalledExactlyOnceWith(APP_TSCONFIG, process.cwd());
-    expect(transformEntry()).toEqual({ code: `${ELEMENT_HAS_ATTRIBUTE_SHIM}export {};\n`, map: null });
+    expect(wrapper).toHaveBeenCalledExactlyOnceWith(APP_TSCONFIG, process.cwd(), expect.any(Function));
+    expect(transformEntry()).toEqual({ code: withElementHasAttributeShim('export {};\n'), map: null });
+  });
+
+  it('ignores a request in `vite build` with --env.hmr', () => {
+    hmr(true);
+    const { resolvedTsconfig, sourceLocations, configured } = build(
+      { mode: 'development' },
+      { requested: true, viteCommand: 'build' },
+    );
+
+    expect(configured).toBe(true);
+    expect(sourceLocations).toBeUndefined();
+    expect(resolvedTsconfig).toBe(APP_TSCONFIG);
+    expect(wrapper).not.toHaveBeenCalled();
   });
 
   it('ignores a request in a release build, with --no-hmr, and with templateSourceLocations: false', () => {

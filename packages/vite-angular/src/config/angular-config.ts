@@ -155,7 +155,6 @@ function createAngularPlugins(opts: {
   const componentToAssets = new Map<string, Set<string>>();
   const pendingComponentInvalidations = new Set<string>();
   const analogWorkspaceRoot = opts.workspaceRoot ?? getMonorepoWorkspaceRoot(process.cwd()) ?? process.cwd();
-  // The type checkers keep the app's tsconfig.
   const sourceLocations = opts.templateSourceLocations
     ? angularTemplateSourceLocations({ tsconfig: tsConfig, projectRoot })
     : undefined;

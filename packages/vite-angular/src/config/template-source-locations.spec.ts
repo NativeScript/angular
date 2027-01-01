@@ -52,6 +52,8 @@ function write(rel: string, content: string) {
 const appTsconfig = () => path.join(root, 'tsconfig.json');
 const wrapperPath = () => path.join(root, TEMPLATE_SOURCE_LOCATIONS_TSCONFIG);
 
+const posix = (rel: string) => path.join(root, rel).replace(/\\/g, '/');
+
 /** The JS compiler-cli emits for the fixture from `tsconfig`, with the project root as the current directory. */
 async function emit(tsconfig: string): Promise<string> {
   const ngc = await import('@angular/compiler-cli');
@@ -121,10 +123,12 @@ describe('templateSourceLocationsTsconfig', () => {
     expect(fs.statSync(wrapperPath()).mtime).toEqual(past);
   });
 
-  it('turns the locations off, leaving no file, when the app tsconfig depends on its own directory', () => {
+  it('turns the locations off, leaving no file and saying why, when the app tsconfig depends on its own directory', () => {
+    const reasons: string[] = [];
+    const onOff = (reason: string) => reasons.push(reason);
     // Without `files` or `include`, TypeScript includes the files under the config it reads.
     write('tsconfig.json', JSON.stringify({ compilerOptions }));
-    expect(templateSourceLocationsTsconfig(appTsconfig(), root)).toBeUndefined();
+    expect(templateSourceLocationsTsconfig(appTsconfig(), root, onOff)).toBeUndefined();
     expect(fs.existsSync(wrapperPath())).toBe(false);
 
     write(
@@ -134,12 +138,57 @@ describe('templateSourceLocationsTsconfig', () => {
         files: ['src/app/app.component.ts'],
       }),
     );
-    expect(templateSourceLocationsTsconfig(appTsconfig(), root)).toBeUndefined();
+    expect(templateSourceLocationsTsconfig(appTsconfig(), root, onOff)).toBeUndefined();
     expect(fs.existsSync(wrapperPath())).toBe(false);
+
+    write(
+      'tsconfig.json',
+      JSON.stringify({
+        compilerOptions: { ...compilerOptions, paths: { '@lib': ['${configDir}/lib/index.ts'] } },
+        files: ['src/app/app.component.ts'],
+      }),
+    );
+    expect(templateSourceLocationsTsconfig(appTsconfig(), root, onOff)).toBeUndefined();
+    expect(fs.existsSync(wrapperPath())).toBe(false);
+
+    expect(reasons).toEqual([
+      expect.stringMatching(/other root files .*no `files` or `include`/),
+      expect.stringMatching(/other compiler options .*: rootDir$/),
+      expect.stringMatching(/other compiler options .*: paths$/),
+    ]);
+  });
+
+  it('keeps them on, with the same program, for `paths` without `baseUrl` inherited from another folder', async () => {
+    write('lib/index.ts', 'export const lib = 1;\n');
+    write(
+      'config/tsconfig.base.json',
+      JSON.stringify({ compilerOptions: { ...compilerOptions, paths: { '@lib': ['../lib/index.ts'] } } }),
+    );
+    write(
+      'tsconfig.json',
+      JSON.stringify({ extends: './config/tsconfig.base.json', files: ['src/app/app.component.ts'] }),
+    );
+
+    const wrapper = templateSourceLocationsTsconfig(appTsconfig(), root);
+
+    expect(wrapper).toBe(wrapperPath());
+    const ngc = await import('@angular/compiler-cli');
+    const { default: ts } = await import('typescript');
+    const app = ngc.readConfiguration(appTsconfig());
+    const read = ngc.readConfiguration(wrapper as string);
+    expect(read.rootNames).toEqual(app.rootNames);
+    expect(read.options.enableTemplateSourceLocations).toBe(true);
+    const resolveLib = (options: typeof app.options) =>
+      ts.resolveModuleName('@lib', posix('src/app/app.component.ts'), options, ts.sys).resolvedModule?.resolvedFileName;
+    expect(resolveLib(app.options)).toBe(posix('lib/index.ts'));
+    expect(resolveLib(read.options)).toBe(posix('lib/index.ts'));
   });
 
   it('writes nothing for an app without the tsconfig', () => {
-    expect(templateSourceLocationsTsconfig(path.join(root, 'tsconfig.app.json'), root)).toBeUndefined();
+    const missing = path.join(root, 'tsconfig.app.json');
+    const reasons: string[] = [];
+    expect(templateSourceLocationsTsconfig(missing, root, (reason) => reasons.push(reason))).toBeUndefined();
     expect(fs.existsSync(path.join(root, 'node_modules'))).toBe(false);
+    expect(reasons).toEqual([`${missing} does not exist`]);
   });
 });

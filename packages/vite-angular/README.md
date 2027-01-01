@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) =>
 );
 ```
 
-- `experimentalHMRRouteReplay`: once the rebooted app's initial navigation settles, its saved URL is navigated to, without animation. Back returns to the start route. When that navigation fails, for example because the routed component's constructor or `ngOnInit` throws, the error goes to the app's `ErrorHandler`. To start the rebooted app at the route instead, without the start route under it, leave this off, keep the URL yourself (a global survives the reboot) and provide it as `START_PATH` from `@nativescript/angular`.
+- `experimentalHMRRouteReplay`: once the rebooted app's initial navigation settles, its saved URL is navigated to, without animation. Back returns to the start route. When the router rejects that navigation (the routed component's constructor or `ngOnInit` throws, a guard or resolver throws, or the route no longer exists), the error goes to the app's `ErrorHandler`. An app whose `withNavigationErrorHandler` already forwards navigation errors to its `ErrorHandler` gets the error there twice. Nothing is reported when a guard returns `false`, or with the router's `resolveNavigationPromiseOnError`, since the navigation then doesn't reject. To start the rebooted app at the route instead, without the start route under it, leave this off, keep the URL yourself (a global survives the reboot) and provide it as `START_PATH` from `@nativescript/angular`.
 - `experimentalHMRDialogRestoration`: open component dialogs are reopened without animation, with the config they were opened with. A dialog whose component was edited reopens with the edited class.
 
 A reboot whose bootstrap fails keeps the saved state for the next one.
@@ -69,4 +69,4 @@ export default (config) => {
 };
 ```
 
-The compiler option comes from a tsconfig written to `node_modules/.ns-vite/tsconfig.angular-source-locations.json`, which extends the app's; type checking keeps the app's own. They stay off when TypeScript would read the app's tsconfig differently from that folder (no `files` or `include`, or `${configDir}`).
+The compiler option comes from a tsconfig written to `node_modules/.ns-vite/tsconfig.angular-source-locations.json`, which extends the app's. Analog compiles and type-checks with it (`hmrTypeCheck: 'file'`); `hmrTypeCheck: 'program'` checks the app's own. They stay off, with a warning on the dev server, when TypeScript doesn't read that tsconfig as the same program as the app's, for example when the app's has no `files` or `include`, or uses `${configDir}`, which resolves against the folder of the tsconfig TypeScript reads.
